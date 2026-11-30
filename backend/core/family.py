@@ -26,14 +26,13 @@ from __future__ import annotations
 import json
 import os
 import re
-import signal
 import subprocess
 import threading
 import time
 from pathlib import Path
 from typing import Any, Callable
 
-from . import importer, problems
+from . import importer, problems, process as process_utils
 from .constants import KEY_RE
 
 FAMILY_TTL_S = 60.0
@@ -75,7 +74,7 @@ def run_brain(args: list[str], cwd: str, timeout: float, hold: int | None = None
     try:
         p = subprocess.Popen(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                              stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
-                             start_new_session=True, pass_fds=() if hold is None else (hold,))
+                             **process_utils.group_kwargs(hold))
     except OSError as exc:
         return subprocess.CompletedProcess(cmd, 127, "", "跑不了 brain：%s" % exc)
     if on_start is not None:
@@ -83,16 +82,12 @@ def run_brain(args: list[str], cwd: str, timeout: float, hold: int | None = None
     try:
         out, err = p.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
-        for sig, wait in ((signal.SIGINT, 15), (signal.SIGKILL, None)):
-            try:
-                os.killpg(p.pid, sig)
-            except OSError:
-                p.kill()
-            try:
-                out, err = p.communicate(timeout=wait)
-                break
-            except subprocess.TimeoutExpired:
-                continue
+        process_utils.interrupt_group(p)
+        try:
+            out, err = p.communicate(timeout=15)
+        except subprocess.TimeoutExpired:
+            process_utils.kill_group(p)
+            out, err = p.communicate()
         return subprocess.CompletedProcess(cmd, 124, out or "", (err or "") + "\n（超过 %d 秒，停掉了）" % timeout)
     return subprocess.CompletedProcess(cmd, p.returncode, out or "", err or "")
 

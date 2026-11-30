@@ -2019,6 +2019,7 @@ class Service:
         token = await asyncio.to_thread(self._token_present)
         found = await asyncio.to_thread(importer.found_repos, list(self.settings["repos"]), self.settings["work_root"])
         return {"clone_parent": importer.default_parent(self.settings["work_root"]), "work_root": self.settings["work_root"],
+                "platform": "windows" if os.name == "nt" else "posix",
                 "branch": importer.DEFAULT_BRANCH, "token": token, "brainkit_ok": bk.ok(), "found": found}
 
     async def import_inspect(self, body: dict[str, Any]) -> dict[str, Any]:

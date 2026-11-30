@@ -60,17 +60,12 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
-from .. import bk, kitmr, snapshot
-from ..constants import APP_ROOT, MERGE_LABEL, PYTHON_BIN, accepted_label
+from .. import bk, filelock, kitmr, secure, snapshot
+from ..constants import APP_ROOT, GIT_BIN, MERGE_LABEL, PYTHON_BIN, accepted_label
 from . import issues as issues_mod
 from . import left as left_mod
 from . import patrol as patrol_mod
 from . import signerproc, sources
-
-try:
-    import fcntl
-except ImportError:  # pragma: no cover - not macOS or Linux: nothing keeps two runs apart
-    fcntl = None  # type: ignore[assignment]
 
 ROLES = ("product", "builder", "security", "data")
 ROLE_NAME = {"product": "产品", "builder": "开发", "security": "安全", "data": "数据"}
@@ -455,23 +450,23 @@ class Ctx:
 # ---- one run at a time, the state, the run ---------------------------------------------------------------------- #
 
 class Lock:
-    """One run at a time per root, the app's and the command line's: an flock on <root>/.setup.lock until release()."""
+    """One setup run at a time per root, using flock or a Windows byte-range lock."""
 
     def __init__(self, root: Path) -> None:
         root.mkdir(parents=True, exist_ok=True, mode=0o700)
-        fd = os.open(root / ".setup.lock", os.O_RDWR | os.O_CREAT, 0o600)
-        try:
-            if fcntl is not None:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            os.close(fd)
-            raise Busy("已经有一次在建了：等它建完再跑") from None
-        self.fd: int | None = fd
+        if os.name == "nt":
+            secure.make_private(root, directory=True)
+        fh = open(root / ".setup.lock", "a+b")
+        if not filelock.try_lock(fh):
+            fh.close()
+            raise Busy("已经有一次在建了：等它建完再跑")
+        self.fh = fh
 
     def release(self) -> None:
-        if self.fd is not None:
-            os.close(self.fd)
-            self.fd = None
+        if self.fh is not None:
+            filelock.unlock(self.fh)
+            self.fh.close()
+            self.fh = None
 
     def __enter__(self) -> "Lock":
         return self
@@ -481,20 +476,18 @@ class Lock:
 
 
 def busy(root: Path) -> bool:
-    """Whether a run holds *root* now, this process's or another's (the lock is taken and given back at once)."""
-    if fcntl is None:
-        return False
+    """Whether another setup run holds *root* now."""
     try:
-        fd = os.open(root / ".setup.lock", os.O_RDWR)
+        fh = open(root / ".setup.lock", "a+b")
     except OSError:
         return False
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        return True
+        got = filelock.try_lock(fh)
+        if got:
+            filelock.unlock(fh)
+        return not got
     finally:
-        os.close(fd)
-    return False
+        fh.close()
 
 
 def dumps(doc: Any) -> str:
@@ -505,7 +498,7 @@ def write_file(path: Path, text: str, mode: int = 0o600) -> bool:
     """*text* into *path*, atomically and with *mode*, unless it holds exactly that already. -> whether it was written."""
     try:
         if path.read_text(encoding="utf-8") == text:
-            os.chmod(path, mode)
+            secure.make_private(path) if mode & 0o077 == 0 else os.chmod(path, mode)
             return False
     except (OSError, ValueError):
         pass
@@ -514,7 +507,7 @@ def write_file(path: Path, text: str, mode: int = 0o600) -> bool:
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(text)
-        os.chmod(tmp, mode)
+        secure.make_private(tmp) if mode & 0o077 == 0 else os.chmod(tmp, mode)
         os.replace(tmp, path)
     except BaseException:
         try:
@@ -737,8 +730,8 @@ def tool(name: str) -> str:
 def run_tool(cmd: list[str], what: str, cwd: Path | None = None, timeout: float = 120) -> str:
     """*cmd*'s output; StepFailed (「<what>没成」 and what it said) when it fails."""
     try:
-        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL,
-                           cwd=str(cwd) if cwd else None)
+        p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout,
+                           stdin=subprocess.DEVNULL, cwd=str(cwd) if cwd else None)
     except (OSError, subprocess.SubprocessError) as exc:
         raise StepFailed("%s没成" % what, str(exc)) from None
     if p.returncode != 0:
@@ -1377,6 +1370,8 @@ def step_dirs(ctx: Ctx) -> StepResult:
     made = [d for d in want if not d.is_dir()]
     for d in want:
         d.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if os.name == "nt":
+            secure.make_private(d, directory=True)
     return done("建了 %d 个目录" % len(made) if made else "目录都在")
 
 
@@ -1392,6 +1387,8 @@ def step_signing_key(ctx: Ctx) -> StepResult:
             k = Path(tmp) / ps.key.name
             run_tool([keygen, "-q", "-t", "ed25519", "-N", "", "-f", str(k), "-C", "brain-bridge"], "生成签名密钥")
             os.replace(k, ps.key)
+    if os.name == "nt":
+        secure.make_private(ps.key)
     pub = run_tool([keygen, "-y", "-f", str(ps.key)], "读签名密钥的公钥").split()
     if len(pub) < 2:
         raise StepFailed("签名密钥 %s 读不出公钥：它坏了的话，删掉它再跑一次" % ps.key)
@@ -1412,7 +1409,7 @@ OWNED: dict[str, dict[str, tuple[str, ...] | None]] = {
                     "max_per_repo": None, "pseudonym_salt": None, "kirocrew": ("agent", "memory_mode"),
                     "signer": ("type", "spool_dir", "allowed_signers", "timeout"), "jenkins": None, "team_status": None},
     "runnerd.json": dict.fromkeys(("spool_dir", "cache_dir", "runs_root", "allowed_signers", "clone_url", "kit_dir",
-                                   "agent_spec", "git_name", "git_email")),
+                                     "agent_spec", "git_name", "git_email") + (("hook_path",) if os.name == "nt" else ())),
     "signer.json": {"brainkit": None, "spool": None, "signing_key": None, "projects": None, "gitlab": _GITLAB,
                     "identities": None, "vouchers_dir": None, "publish_vouchers": None, "ledger": None,
                     "pseudonym_salt": None, "bridge_users": None},
@@ -1569,9 +1566,13 @@ def runnerd_doc(ctx: Ctx) -> dict[str, Any]:
             raise StepFailed("找不到运行机推送用的令牌 %s：再跑一次" % tilde(ps.token("bot")))
         ctx.remember(tok)
         clone = with_token(clone, tok)
-    return {"spool_dir": str(ps.spool), "cache_dir": str(ps.cache), "runs_root": str(ps.runs),
-            "allowed_signers": str(ps.allowed), "clone_url": clone, "kit_dir": str(ps.kit_dir),
-            "agent_spec": str(ps.agent_spec), "git_name": push["git_name"], "git_email": push["git_email"]}
+    doc = {"spool_dir": str(ps.spool), "cache_dir": str(ps.cache), "runs_root": str(ps.runs),
+           "allowed_signers": str(ps.allowed), "clone_url": clone, "kit_dir": str(ps.kit_dir),
+           "agent_spec": str(ps.agent_spec), "git_name": push["git_name"], "git_email": push["git_email"]}
+    if os.name == "nt":
+        extra = [os.path.dirname(GIT_BIN), os.path.dirname(shutil.which("ssh-keygen") or "")]
+        doc["hook_path"] = os.pathsep.join(x for x in extra + [os.environ.get("PATH", "")] if x)
+    return doc
 
 
 def signer_doc(ctx: Ctx, salt: str) -> dict[str, Any]:
@@ -1598,7 +1599,8 @@ def step_agent(ctx: Ctx) -> StepResult:
     ps = ctx.paths
     cmd = [ps.python, "-I", str(ps.kit_dir / "bin" / "brain-runnerd"), "--config", str(ps.runnerd_json), "setup"]
     try:
-        p = subprocess.run(cmd, capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL, cwd=str(ps.root))
+        p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120,
+                           stdin=subprocess.DEVNULL, cwd=str(ps.root))
     except (OSError, subprocess.SubprocessError) as exc:
         raise StepFailed("brain-runnerd 跑不起来", str(exc)) from None
     out = (p.stdout or "").strip()

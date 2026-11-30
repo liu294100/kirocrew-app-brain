@@ -436,8 +436,8 @@ def _brain_start(repo: Repo, b: dict[str, Any], wt: Path) -> tuple[int, str]:
                 args += ["--exclude", g]
             args += ["--doc", *docs]
         try:
-            r = subprocess.run(brain_cmd() + args, cwd=str(wt), capture_output=True, text=True,
-                               timeout=START_TIMEOUT_S, env=env)
+            r = subprocess.run(brain_cmd() + args, cwd=str(wt), capture_output=True, text=True, encoding="utf-8",
+                               errors="replace", timeout=START_TIMEOUT_S, env=env)
             return r.returncode, ((r.stdout or "") + (("\n" + r.stderr) if r.stderr else "")).strip()
         except subprocess.TimeoutExpired:
             return 124, "brain start 超过 %d 秒没结束" % START_TIMEOUT_S

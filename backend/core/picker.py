@@ -42,6 +42,25 @@ _MAC_NO_HOST = ("(-1743)", "(-600)", "(-10810)")   # not allowed to drive System
 _MAC_TIMED_OUT = "(-1712)"                         # AppleEvent timed out: System Events' dialog stayed open past TIMEOUT_S
 _SE_REFUSED = False                                # System Events refused once: this process uses the plain dialog
 LINUX_TITLES = {"file": "选需求文档（可以多选）", "folder": "选需求文档所在的文件夹"}
+WINDOWS_SCRIPTS = {
+    "file": r'''Add-Type -AssemblyName System.Windows.Forms
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+$d = New-Object System.Windows.Forms.OpenFileDialog
+$d.Title = "选需求文档（可以多选）"
+$d.Multiselect = $true
+$d.CheckFileExists = $true
+if ($d.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK) { exit 1 }
+$d.FileNames | ForEach-Object { [Console]::Out.WriteLine($_) }
+''',
+    "folder": r'''Add-Type -AssemblyName System.Windows.Forms
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+$d = New-Object System.Windows.Forms.FolderBrowserDialog
+$d.Description = "选需求文档所在的文件夹"
+$d.ShowNewFolderButton = $false
+if ($d.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK) { exit 1 }
+[Console]::Out.WriteLine($d.SelectedPath)
+''',
+}
 
 
 class Picker(NamedTuple):
@@ -67,6 +86,12 @@ def picker_for(kind: str, platform: str, env: Mapping[str, str], which: Callable
         if _SE_REFUSED:
             return Picker(plain, _mac_cancel)
         return Picker(["/usr/bin/osascript", "-e", MAC_SCRIPTS[kind]], _mac_cancel, plain)
+    if platform.startswith("win"):
+        powershell = which("powershell.exe") or which("powershell") or which("pwsh.exe") or which("pwsh")
+        if not powershell:
+            return None
+        return Picker([powershell, "-NoLogo", "-NoProfile", "-NonInteractive", "-STA", "-Command",
+                       WINDOWS_SCRIPTS[kind]], _exit_1)
     if not platform.startswith("linux") or not (env.get("DISPLAY") or env.get("WAYLAND_DISPLAY")):
         return None
     folder = kind == "folder"
@@ -123,7 +148,12 @@ def chosen(out: str) -> list[str]:
     paths: list[str] = []
     for line in out.splitlines():
         p = line.strip()
-        p = p.rstrip("/") or p
-        if os.path.isabs(p) and p not in paths:
+        if not p:
+            continue
+        drive_root = len(p) == 3 and p[1] == ":" and p[2] in "/\\"
+        if not drive_root:
+            p = p.rstrip("/\\") or p
+        windows_abs = len(p) >= 3 and p[1] == ":" and p[2] in "/\\"
+        if (os.path.isabs(p) or p.startswith("/") or windows_abs) and p not in paths:
             paths.append(p)
     return paths

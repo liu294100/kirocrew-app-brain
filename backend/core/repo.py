@@ -54,8 +54,9 @@ class Git:
         e.update(GIT_ENV)
         e.update(env or {})
         try:
+            text_opts = {"encoding": "utf-8", "errors": "replace"} if text else {}
             return subprocess.run([GIT_BIN, "-C", cwd or self.repo, *args], capture_output=True, text=text,
-                                  timeout=timeout, env=e)
+                                  timeout=timeout, env=e, **text_opts)
         except (OSError, subprocess.TimeoutExpired) as exc:
             return subprocess.CompletedProcess(args, 124, "" if text else b"", str(exc) if text else str(exc).encode())
 

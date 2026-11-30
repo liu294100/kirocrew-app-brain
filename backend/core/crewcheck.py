@@ -84,7 +84,8 @@ def _engine(fresh: bool = False) -> tuple[str | None, str, str]:
         return kept[1]
     at = time.monotonic()
     try:
-        p = subprocess.run([kc, "config", "get", "agent.acp_backend"], capture_output=True, text=True, timeout=20)
+        p = subprocess.run([kc, "config", "get", "agent.acp_backend"], capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=20)
     except (OSError, subprocess.TimeoutExpired) as exc:
         _engine_memo.pop(key, None)
         return None, "failed", str(exc)[:300]
@@ -356,7 +357,8 @@ def fix_engine() -> str:
     if not kc:
         raise RuntimeError("没换成：找不到 KiroCrew 的命令行工具。确认 KiroCrew 装好了；也可以在终端里自己换："
                            "kirocrew config set agent.acp_backend kas")
-    p = subprocess.run([kc, "config", "set", "agent.acp_backend", "kas"], capture_output=True, text=True, timeout=30)
+    p = subprocess.run([kc, "config", "set", "agent.acp_backend", "kas"], capture_output=True, text=True,
+                       encoding="utf-8", errors="replace", timeout=30)
     _engine_memo.clear()
     if p.returncode != 0:
         raise RuntimeError("引擎没换成 kas：KiroCrew 报了错。看下面它的原话，改好以后再点一次\n%s"

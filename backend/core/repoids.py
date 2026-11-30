@@ -20,12 +20,8 @@ import threading
 from pathlib import Path
 from typing import Iterator
 
+from . import filelock
 from .constants import REPO_ID_RE
-
-try:
-    import fcntl
-except ImportError:      # no flock here: one app process per data dir
-    fcntl = None  # type: ignore[assignment]
 
 DAMAGED = ("仓库编号的记录 %s 坏了，也没有好的备份：这次先不认列表里的仓库，免得记录记到别的仓库上。"
            "在设置里点「按记录重建编号」")
@@ -113,16 +109,14 @@ class RepoIds:
 
     @contextlib.contextmanager
     def _file_lock(self) -> Iterator[None]:
-        if fcntl is None:
-            yield
-            return
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        with open(self.path.with_name(self.path.name + ".lock"), "a") as fh:
-            fcntl.flock(fh, fcntl.LOCK_EX)
+        with open(self.path.with_name(self.path.name + ".lock"), "a+b") as fh:
+            while not filelock.try_lock(fh):
+                threading.Event().wait(0.05)
             try:
                 yield
             finally:
-                fcntl.flock(fh, fcntl.LOCK_UN)
+                filelock.unlock(fh)
 
     def _save(self, ids: dict[str, str], n: int) -> None:
         text = json.dumps({"ids": ids, "next": n}, ensure_ascii=False, indent=2)
@@ -139,8 +133,9 @@ class RepoIds:
                 with contextlib.suppress(OSError):
                     os.unlink(tmp)
                 raise
-        dfd = os.open(str(self.path.parent), os.O_RDONLY)
-        try:
-            os.fsync(dfd)
-        finally:
-            os.close(dfd)
+        if os.name != "nt":
+            dfd = os.open(str(self.path.parent), os.O_RDONLY)
+            try:
+                os.fsync(dfd)
+            finally:
+                os.close(dfd)

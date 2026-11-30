@@ -239,6 +239,16 @@ def test_on_linux_zenity_then_kdialog_with_a_display():
     assert rec.argv[0] == "/usr/bin/kdialog" and "--getexistingdirectory" in rec.argv
 
 
+def test_on_windows_uses_the_native_powershell_dialog():
+    rec = Recorded(out="C:\\Users\\alice\\需求.docx\n")
+    tools = {"powershell.exe": r"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"}
+    picker.pick("file", run=rec, platform="win32", env={}, which=lambda name: tools.get(name))
+    assert rec.argv[0] == tools["powershell.exe"]
+    assert "-STA" in rec.argv and "OpenFileDialog" in rec.argv[-1] and "Multiselect" in rec.argv[-1]
+    picker.pick("folder", run=rec, platform="win32", env={}, which=lambda name: tools.get(name))
+    assert "FolderBrowserDialog" in rec.argv[-1]
+
+
 def test_without_a_dialog_the_answer_says_to_paste_the_paths():
     for platform, env, tools in (("linux", {}, {"zenity": "/usr/bin/zenity"}),       # no display (a service, ssh)
                                  ("linux", {"DISPLAY": ":0"}, {}),                    # neither zenity nor kdialog

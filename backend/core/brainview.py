@@ -373,7 +373,8 @@ def apply(repo: Repo, facts: dict[str, Any], push: bool) -> dict[str, Any]:
     env = dict(os.environ)
     env.update({"GIT_TERMINAL_PROMPT": "0", "PYTHONIOENCODING": "utf-8"})
     try:
-        p = subprocess.run(brain_cmd() + args, cwd=src_repo, capture_output=True, text=True, timeout=600, env=env)
+        p = subprocess.run(brain_cmd() + args, cwd=src_repo, capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", timeout=600, env=env)
         text, code = ((p.stdout or "") + (("\n" + p.stderr) if p.stderr else "")).strip(), p.returncode
     except subprocess.TimeoutExpired:
         text, code = "brain reflect 超过 600 秒没结束", 124

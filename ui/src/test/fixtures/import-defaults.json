@@ -1,6 +1,7 @@
 {
   "clone_parent": "/Users/alice/workplace",
   "work_root": "/Users/alice/workplace/brain-app",
+  "platform": "posix",
   "branch": "brain/install",
   "token": true,
   "brainkit_ok": true,

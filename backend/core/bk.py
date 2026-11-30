@@ -36,6 +36,8 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any
 
+from . import secure
+
 PKG = "_brainapp_brainkit"
 REQUIRED = ("common", "config", "claims", "runrec", "lean", "entries", "brainlint", "usage", "reflect", "sign", "cli",
             "rest", "intake.package", "bridge.handoff", "bridge.decisions", "bridge.runnerd", "bridge.ledger",
@@ -74,6 +76,29 @@ def default_path() -> str:
         if os.path.isfile(os.path.join(p, "brainkit", "__init__.py")):
             return p
     return os.path.expanduser(CANDIDATES[0])
+
+
+def _install_windows_token_reader(rest: ModuleType) -> None:
+    """Use Windows ACLs instead of Unix mode bits when brain-kit reads a token file."""
+    if getattr(rest, "_brain_app_windows_token_reader", False):
+        return
+    brain_error = getattr(rest, "BrainError", RuntimeError)
+    default = getattr(rest, "DEFAULT_TOKEN_FILE", "~/.brain/gitlab-token")
+
+    def read_token(env_name: str = "GITLAB_TOKEN", default_file: str = default) -> str:
+        token = os.environ.get(str(env_name or ""), "").strip()
+        if token:
+            return token
+        path = os.path.expanduser(str(default_file or default))
+        try:
+            return secure.read_private(path)
+        except PermissionError as exc:
+            raise brain_error("%s is readable by others; restrict its Windows ACL to your account" % path) from exc
+        except OSError as exc:
+            raise brain_error("cannot read %s: %s" % (path, exc)) from exc
+
+    rest.read_token = read_token
+    rest._brain_app_windows_token_reader = True
 
 
 def unload() -> None:
@@ -121,6 +146,8 @@ def load(path: str) -> dict[str, Any]:
             _state["path"] = path
             _state["error"] = "brain-kit 太旧（没有 %s）：要 %s 或更新的版本" % ("、".join(lacking), VERSION_NEEDED)
             return info()
+        if os.name == "nt":
+            _install_windows_token_reader(mods["rest"])
         for name in OPTIONAL:
             try:
                 mods[name] = importlib.import_module("%s.%s" % (PKG, name))

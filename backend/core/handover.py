@@ -36,12 +36,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Iterator, Optional, Union
 
-from . import deliveries, family, mrinfo, problems
-
-try:
-    import fcntl
-except ImportError:      # no flock here: only the app's own guard (one hand-over at a time while it runs)
-    fcntl = None  # type: ignore[assignment]
+from . import deliveries, family, filelock, mrinfo, problems
 
 TIMEOUT_S = 300
 STATES = ("handed", "committed", "not_labelled", "refused", "timeout", "failed")
@@ -282,16 +277,14 @@ def guard(path: Union[str, os.PathLike]) -> Iterator[Optional[int]]:
     """One brain handoff per requirement, also across a restart of the app: an exclusive flock on *path*, its file
     handed to brain handoff (run's *hold*), so the lock stays until brain handoff exits, even when the app stops first.
     Yields the file to hand over; raises Busy while another holds it."""
-    if fcntl is None:
-        yield None
-        return
     os.makedirs(os.path.dirname(os.fspath(path)) or ".", exist_ok=True)
-    with open(path, "a") as fh:
+    with open(path, "a+b") as fh:
+        if not filelock.try_lock(fh):
+            raise Busy(str(path))
         try:
-            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise Busy(str(path)) from None
-        yield fh.fileno()
+            yield fh.fileno() if os.name != "nt" else None
+        finally:
+            filelock.unlock(fh)
 
 
 def holder_of(lock: Union[str, os.PathLike]) -> Path:

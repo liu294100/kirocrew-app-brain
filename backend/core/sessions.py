@@ -35,11 +35,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, AsyncIterator, Callable
 
-try:
-    import fcntl
-except ImportError:  # pragma: no cover - Windows: the folders are guarded within this process only
-    fcntl = None  # type: ignore[assignment]
-
+from . import filelock
 from .constants import LOCAL_AGENT, QUESTION_ID
 from .gateway import PAGE, GatewayError, said
 from .problems import AGENT_NEW, FOREIGN_INSIDE, folder_root, folder_stuck
@@ -742,18 +738,17 @@ class SessionManager:
         async with self._folder_lock:
             try:
                 self.state_file.parent.mkdir(parents=True, exist_ok=True)
-                fh = open(self.state_file.with_name(".folders.lock"), "a")
+                fh = open(self.state_file.with_name(".folders.lock"), "a+b")
             except OSError:     # a data dir the app cannot write (it saves nothing either): this process's lock only
                 yield
                 return
             with fh:
-                while fcntl is not None:
-                    try:
-                        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                        break
-                    except BlockingIOError:
-                        await asyncio.sleep(0.05)
-                yield
+                while not filelock.try_lock(fh):
+                    await asyncio.sleep(0.05)
+                try:
+                    yield
+                finally:
+                    filelock.unlock(fh)
 
     async def _folder_for(self, info: SessionInfo) -> str:
         async with self._folders_held():

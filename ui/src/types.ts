@@ -679,6 +679,8 @@ export interface ImportDefaults {
   /** where a clone goes by default (the folder that holds work_root, else ~/workplace) */
   clone_parent: string
   work_root: string
+  /** path syntax of the machine running the app */
+  platform: 'windows' | 'posix'
   /** the install branch's default name */
   branch: string
   /** a GitLab token is on this machine (never the token) */

@@ -57,14 +57,13 @@ import hashlib
 import json
 import os
 import re
-import shlex
 import shutil
 import sqlite3
 import time
 from dataclasses import asdict, dataclass, field, replace
 from typing import Any, Callable, ClassVar, Mapping, Union
 
-from .. import bk, snapshot
+from .. import bk, process as process_utils, snapshot
 from ..constants import accepted_label
 from . import sources
 from .jenkins import RUNNING as BUILD_RUNNING, WAIT_S, Jenkins, Logs, build_path
@@ -722,8 +721,8 @@ class Helper:
     kit_dir: str
 
     def command(self, project: str, iid: int) -> str:
-        return " ".join(shlex.quote(x) for x in (self.python, "-I", self.script, "--config", self.config,
-                                                 "--brainkit", self.kit_dir, "--project", project, "--mr", str(iid)))
+        return process_utils.shell_join((self.python, "-I", self.script, "--config", self.config,
+                                         "--brainkit", self.kit_dir, "--project", project, "--mr", str(iid)))
 
 
 def _quoted(text: str, pad: str) -> list[str]:

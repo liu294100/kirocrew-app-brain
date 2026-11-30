@@ -115,6 +115,8 @@ def home(tmp_path, monkeypatch):
     h = tmp_path / "home"
     (h / ".kiro" / "agents").mkdir(parents=True)
     monkeypatch.setenv("HOME", str(h))
+    if os.name == "nt":
+        monkeypatch.setenv("USERPROFILE", str(h))
     for k in ("BRAIN_USER", "GITLAB_TOKEN", "BRAIN_GITLAB_TOKEN_FILE", "BRAIN_INTAKE_DIR", "BRAINKIT_HOME"):
         monkeypatch.delenv(k, raising=False)
     fake_kc = tmp_path / "bin" / "kirocrew"

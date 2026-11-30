@@ -299,6 +299,20 @@ describe('导入仓库', () => {
     expect(screen.getByText('目录改过了：再检查一遍。')).toBeInTheDocument()
   })
 
+  test('Windows shows native path guidance and can browse for the repository folder', async () => {
+    const defaults = { ...fx.importDefaults(), platform: 'windows' as const,
+      clone_parent: 'C:\\Users\\alice\\workplace', work_root: 'C:\\Users\\alice\\workplace\\brain-app' }
+    const { user } = setup({
+      [`GET ${API}/import/defaults`]: () => defaults,
+      [`POST ${API}/pick`]: () => ({ paths: ['D:\\dev\\shop-pay'] }),
+    })
+    await waitFor(() => expect(screen.getByLabelText('仓库目录')).toHaveAttribute('placeholder', 'C:\\Users\\alice\\workplace\\shop-pay'))
+    expect(screen.getByText(/也支持 \\\\server\\share\\repo/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '浏览…' }))
+    expect(screen.getByLabelText('仓库目录')).toHaveValue('D:\\dev\\shop-pay')
+    expect(apiCalls.find((c) => c.path === `${API}/pick`)?.body).toEqual({ kind: 'folder' })
+  })
+
   test('already in the list: the way to the overview', async () => {
     const listed = installed()
     listed.next = 'listed'

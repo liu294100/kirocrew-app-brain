@@ -838,9 +838,10 @@ def foreign(path: str) -> bool:
     """*path* and its folder are owned by another OS user and this one cannot write them (the agents run as this
     user: a config they can change is no check at all)."""
     try:
+        uid = os.getuid() if hasattr(os, "getuid") else None
         for p in (path, os.path.dirname(os.path.abspath(path))):
             st = os.stat(p)
-            if st.st_uid == os.getuid() or os.access(p, os.W_OK):
+            if (uid is not None and getattr(st, "st_uid", None) == uid) or os.access(p, os.W_OK):
                 return False
     except OSError:
         return False

@@ -13,6 +13,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import signal
 import sqlite3
 import subprocess
@@ -28,8 +29,7 @@ from appkit import BRAINKIT, ROOT, mod, sh
 from brainfix import make_service, needs_brainkit, run
 from http_fakes import FakeWeb, call
 
-pytestmark = [needs_brainkit, pytest.mark.skipif(subprocess.run(["which", "ssh-keygen"], capture_output=True).returncode,
-                                                 reason="ssh-keygen not found")]
+pytestmark = [needs_brainkit, pytest.mark.skipif(shutil.which("ssh-keygen") is None, reason="ssh-keygen not found")]
 
 BASE = "https://gitlab.example.com"
 P, PID = "grp/pay", 42
@@ -276,8 +276,9 @@ def world(tmp_path, home):
     bare.parent.mkdir(parents=True)
     sh("git", "init", "-q", "--bare", bare)
     admin = "fake-" + secrets.token_hex(12)      # made at run time: no token-looking text in the source
-    w = {"tmp": tmp_path, "home": home, "admin": admin, "bare": bare, "team": [], "signer": []}
-    w["gl"] = FakeGitLab(admin, str(bare), kit_file(tmp_path))
+    ssh_url = bare.as_uri() if os.name == "nt" else str(bare)
+    w = {"tmp": tmp_path, "home": home, "admin": admin, "bare": bare, "ssh_url": ssh_url, "team": [], "signer": []}
+    w["gl"] = FakeGitLab(admin, ssh_url, kit_file(tmp_path))
     yield w
     bk.unload()
 
@@ -363,6 +364,10 @@ def files_under(*roots):
 
 
 def mode(path):
+    if os.name == "nt":
+        if mod("secure").is_private(path):
+            return "0o700" if os.path.isdir(path) else "0o600"
+        return "0o644"
     return oct(os.stat(path).st_mode & 0o777)
 
 
@@ -394,7 +399,7 @@ def test_a_first_run_builds_the_runner_and_waits_for_the_kit_mr(world):
     assert b["publish_vouchers"] is False and "intake_dir" not in b and "signing_key" not in b
     assert re.fullmatch(r"[0-9a-f]{32}", b["pseudonym_salt"]) and s["pseudonym_salt"] == b["pseudonym_salt"]
     assert r["spool_dir"] == b["spool_dir"] and r["runs_root"] == b["runner_runs_root"] == str(ps.runs)
-    assert r["clone_url"] == str(world["bare"]).replace("grp/pay.git", "{project}.git")
+    assert r["clone_url"] == world["ssh_url"].replace("grp/pay.git", "{project}.git")
     assert (r["git_name"], r["git_email"], r["kit_dir"]) == ("brain-bot", "brain-bot@noreply.invalid", str(BRAINKIT))
     assert s["bridge_users"] == [bot] and s["gitlab"]["token_file"] == b["gitlab"]["token_file"]
     assert s["signing_key"] == str(ps.key) and s["vouchers_dir"] != b["vouchers_dir"] and s["ledger"] != b["ledger"]
@@ -404,9 +409,12 @@ def test_a_first_run_builds_the_runner_and_waits_for_the_kit_mr(world):
     assert ps.runs.is_dir() and ps.cache.is_dir() and str(ps.runs).startswith(str(world["home"] / "workplace"))
     # brain-kit wrote brain-run, its hooks on this runnerd.json; brain-patrol beside it, brain-run's shape without them
     spec = json.loads(ps.agent_spec.read_text())
-    assert str(ps.runnerd_json) in json.dumps(spec["hooks"])
+    assert any(str(ps.runnerd_json) in h.get("command", "")
+               for rows in spec["hooks"].values() for h in rows)
     patrol = json.loads((ps.agent_spec.parent / "brain-patrol.json").read_text())
-    assert patrol["name"] == "brain-patrol" and "hooks" not in patrol and mode(ps.agent_spec.parent / "brain-patrol.json") == "0o644"
+    patrol_mode = mode(ps.agent_spec.parent / "brain-patrol.json")
+    allowed_modes = ("0o600", "0o644") if os.name == "nt" else ("0o644",)
+    assert patrol["name"] == "brain-patrol" and "hooks" not in patrol and patrol_mode in allowed_modes
     assert {k: patrol[k] for k in ("tools", "allowedTools", "permissions", "resources", "model")} == \
         {k: spec[k] for k in ("tools", "allowedTools", "permissions", "resources", "model")}
     assert "不要 rebase，不要强推" in patrol["prompt"] and "在 MR 上说清楚修不了什么，然后停下" in patrol["prompt"]
@@ -436,7 +444,7 @@ def test_a_first_run_builds_the_runner_and_waits_for_the_kit_mr(world):
 def test_the_label_of_a_run_done_is_kit_jsons_accepted_label_or_none(world, label):
     """kit.json accepted_label names the label the bridge puts on a run's MR once it is accepted and done, or ("")
     asks for none. The labels step makes that one, or none, and never ai-ready-to-merge in its place."""
-    world["gl"] = FakeGitLab(world["admin"], str(world["bare"]), kit_file(world["tmp"], accepted_label=label))
+    world["gl"] = FakeGitLab(world["admin"], world["ssh_url"], kit_file(world["tmp"], accepted_label=label))
     view, _ps = build(world)
     assert everything_done(view), [(s["id"], s["status"], s["message"], s["detail"][:200]) for s in view["steps"]]
     assert sorted(world["gl"].labels) == sorted(["ai-handoff", "ai-handoff-rejected", "ai-running", "brain-reflect"] +
@@ -548,7 +556,7 @@ def test_tokens_are_kept_per_gitlab_and_project_and_one_this_setup_did_not_make_
     a = world["gl"]
     mine = a.live("brain-bridge")
     admin_b = "fake-" + secrets.token_hex(12)
-    b = FakeGitLab(admin_b, str(world["bare"]), a.files["main"][KIT])
+    b = FakeGitLab(admin_b, world["ssh_url"], a.files["main"][KIT])
     _, payload = b("POST", "https://b.example.com/api/v4/projects/%d/access_tokens" % PID, {"PRIVATE-TOKEN": admin_b},
                    json.dumps({"name": "someones-ci-token", "scopes": ["api"], "access_level": 30}).encode())
     theirs = json.loads(payload)
@@ -1081,7 +1089,7 @@ def test_the_app_runs_it_in_the_background_and_team_mode_starts_with_the_signer(
             doc = json.loads(signer.read_text())
             signer.write_text(json.dumps(dict(doc, keep_days=7)))       # a rerun that changes it: a new one
             changed = signerproc.ensure(signer, ROOT, python)
-            old_gone = subprocess.run(["ps", "-p", str(pid)], capture_output=True).returncode != 0
+            old_gone = not mod("process").command_line(pid)
             update = tmp_path / "app-updated"                           # an app update brings another signer
             (update / "signer").mkdir(parents=True)
             code = (ROOT / signerproc.SCRIPT).read_text(encoding="utf-8")
@@ -1103,8 +1111,8 @@ def test_the_app_runs_it_in_the_background_and_team_mode_starts_with_the_signer(
     assert got.body == end and got.body["running"] is False and world["admin"] not in json.dumps(got.body)
     settings, on, status = team
     assert on and status["ok"] and status["same_user"], status
-    assert settings == {"enabled": True, "bridge_config": end["root"] + "/bridge.json",
-                        "runnerd_config": end["root"] + "/runnerd.json", "dev_same_user": True}
+    assert settings == {"enabled": True, "bridge_config": os.path.join(end["root"], "bridge.json"),
+                        "runnerd_config": os.path.join(end["root"], "runnerd.json"), "dev_same_user": True}
     assert pid is not None                               # the signer, as team mode left it
     assert signerproc.running(signer) is None            # ... stopped with the app
     with open(signer.parent / "signer.log", "rb") as fh:
@@ -1216,7 +1224,10 @@ def test_a_round_of_team_mode_starts_the_signer_again_once_its_process_is_gone(w
             assert everything_done(await setup())
             signer = svc._setup_paths().signer_json
             first = signerproc.running(signer)
-            os.kill(first, signal.SIGKILL)
+            if os.name == "nt":
+                mod("process").terminate_pid(first)
+            else:
+                os.kill(first, signal.SIGKILL)
             killed = gone(signer)
             loop = await call(routes, "POST", "/team/loop")
             return first, killed, loop, signerproc.running(signer), svc._team_status()

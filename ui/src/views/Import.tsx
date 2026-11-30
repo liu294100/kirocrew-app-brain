@@ -34,7 +34,7 @@ import type { ImportEntry } from '../nav'
 import type { Tone } from '../styles'
 import type {
   AddResult, CloneBody, CloneResult, CommitResult, FileChange, FoundRepo, ImportCheck, ImportDefaults, ImportInspect, ImportJob,
-  InstallBody, InstallChoice, InstallMode, InstallResult, JobStart, KitForm, Level, PendingInstall, PublishBody, PublishResult,
+  InstallBody, InstallChoice, InstallMode, InstallResult, JobStart, KitForm, Level, PendingInstall, PickResult, PublishBody, PublishResult,
 } from '../types'
 import {
   CheckRows, ExtLink, Flow, IMPORT_FLOW, Icon, JobSteps, LEVEL_LABEL, LEVEL_TONE, MeLine, PendingActions, PushBox, RoleIcon, type FlowStep,
@@ -73,6 +73,11 @@ export function ImportView({ entry, go, setStatus, reloadStatus, pollMs }: { ent
   const [asked, setAsked] = useState(0)
   const inspect = useAction((p: string) => api.post<ImportInspect>(paths.importInspect(), { path: p }))
   const add = useAction((p: string) => api.post<AddResult>(paths.importAdd(), { path: p }))
+  const folderPick = useAction(() => api.post<PickResult>(paths.pick(), { kind: 'folder' }))
+  const pickFolder = async () => {
+    const r = await folderPick.run()
+    if (r?.paths[0]) setPath(r.paths[0])
+  }
   const runInspect = useCallback(async (p: string, show = false) => {
     const r = await inspect.run(p)
     if (!r) return
@@ -129,6 +134,11 @@ export function ImportView({ entry, go, setStatus, reloadStatus, pollMs }: { ent
   const again = !!shown && !installFor && !!shown.install && shown.next !== 'install' && !!shown.pending
   const showInstall = !!shown && (shown.next === 'install' || !!installFor || again)
   const found = (defaults.data?.found ?? []).filter((f) => f.path !== shown?.path)
+  const windows = defaults.data?.platform === 'windows'
+  const pathPlaceholder = windows ? 'C:\\Users\\alice\\workplace\\shop-pay' : '~/workplace/shop-pay'
+  const pathHint = windows
+    ? '填写完整路径，例如 C:\\work\\shop-pay；也支持 \\\\server\\share\\repo。可以点“浏览…”选择。仓库的子目录、Git 工作区也行：会找到仓库本身。只读，什么都不改。'
+    : '以 / 或 ~ 开头的完整路径。可以点“浏览…”选择。仓库的子目录、Git 工作区也行：会找到仓库本身。只读，什么都不改。'
   const installCard = shown && (
     <InstallCard key={`install:${shown.path}`} c={shown} job={installFor} state={s3} readError={install.readError} onStart={install.start}
       onCommitted={async () => {
@@ -162,12 +172,16 @@ export function ImportView({ entry, go, setStatus, reloadStatus, pollMs }: { ent
             <div className="br-field">
               <label htmlFor="imp-path">仓库目录</label>
               <div className="imp-inline">
-                <input id="imp-path" type="text" className="br-mono" value={path} placeholder="~/workplace/shop-pay" onChange={(e) => setPath(e.target.value)} />
+                <input id="imp-path" type="text" className="br-mono" value={path} placeholder={pathPlaceholder} onChange={(e) => setPath(e.target.value)} />
+                <button type="button" className="br-btn is-big" disabled={folderPick.busy} onClick={() => void pickFolder()}>
+                  <Icon name="FolderOpen" size={17} />{folderPick.busy ? '选择中…' : '浏览…'}
+                </button>
                 <button type="submit" className="br-btn is-primary is-big" disabled={!path.trim() || inspect.busy}>
                   <RoleIcon role="lint" size={17} />{inspect.busy ? '正在检查…' : '检查'}
                 </button>
               </div>
-              <p className="br-hint">以 / 或 ~ 开头的完整路径。仓库里的子目录、工作区也行：会找到仓库本身。只读，什么都不改。</p>
+              <p className="br-hint">{pathHint}</p>
+              {folderPick.error && <p className="br-error" role="alert">{folderPick.error}</p>}
             </div>
             {stale && <p className="imp-stale" role="status"><i aria-hidden="true">!</i>目录改过了：再检查一遍。</p>}
           </form>

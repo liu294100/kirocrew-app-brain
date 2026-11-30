@@ -215,13 +215,15 @@ def test_clone_a_local_bare_url_into_workplace_then_inspect_it(tmp_path, home):
         d = await svc.import_defaults()
         job = (await svc.import_clone({"url": str(bare), "parent": "", "name": ""}))["job"]
         done = await svc.wait_job(job["id"])
-        second = (await svc.import_clone({"url": "file://" + str(bare), "parent": str(home / "code"), "name": "pay2"}))["job"]
+        file_url = bare.as_uri() if os.name == "nt" else "file://" + str(bare)
+        second = (await svc.import_clone({"url": file_url, "parent": str(home / "code"), "name": "pay2"}))["job"]
         done2 = await svc.wait_job(second["id"])
         got = await svc.import_inspect({"path": done["result"]["path"]})
         return d, done, done2, got
 
     d, done, done2, got = started(svc, go)
     assert d["clone_parent"] == str((home / "workplace").resolve()) and d["branch"] == "brain/install"
+    assert d["platform"] == ("windows" if os.name == "nt" else "posix")
     assert done["state"] == "done" and done["steps"][0]["state"] == "ok", done
     assert done["result"]["path"] == str((home / "workplace" / "pay-origin").resolve())
     assert done2["state"] == "done" and done2["result"]["path"] == str((home / "code" / "pay2").resolve())

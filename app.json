@@ -1,6 +1,6 @@
 {
   "name": "brain",
-  "version": "0.5.5",
+  "version": "0.5.8",
   "displayName": "Brain 交付",
   "description": "brain-kit on Kiro Crew: claim a requirement, take its documents through the five gates, develop it with AI-DLC Lean in a brain-dev session, hand it to the team runner, follow its questions and the shared in-repo Brain.",
   "author": "warren830",
@@ -40,7 +40,8 @@
   "platform": {
     "os": [
       "macos",
-      "linux"
+      "linux",
+      "windows"
     ]
   }
 }

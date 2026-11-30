@@ -24,6 +24,7 @@ import importlib.util
 import json
 import os
 import re
+import subprocess
 import sys
 
 PKG = "_patrol_reply_brainkit"
@@ -44,6 +45,32 @@ def brainkit_rest(kit_dir: str):
     sys.modules[PKG] = root
     spec.loader.exec_module(root)
     return importlib.import_module(PKG + ".rest")
+
+
+def _read_token(rest, cfg):
+    env_name = cfg.get("token_env", "BRIDGE_GITLAB_TOKEN")
+    token = os.environ.get(env_name, "").strip()
+    if token or os.name != "nt":
+        return token or rest.read_token(env_name, default_file=cfg.get("token_file", rest.DEFAULT_TOKEN_FILE))
+    path = os.path.abspath(os.path.expanduser(cfg.get("token_file", rest.DEFAULT_TOKEN_FILE)))
+    script = r'''$me = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+$ok = $true
+(Get-Acl -LiteralPath $env:BRAIN_ACL_PATH).Access | ForEach-Object {
+  $sid = $_.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value
+  if ($_.AccessControlType -eq [System.Security.AccessControl.AccessControlType]::Allow -and
+      $sid -notin @($me, "S-1-5-18", "S-1-5-32-544", "S-1-3-0", "S-1-3-4")) { $ok = $false }
+}
+if ($ok) { exit 0 } else { exit 3 }
+'''
+    env = dict(os.environ)
+    env["BRAIN_ACL_PATH"] = path
+    check = subprocess.run(["powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script],
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           timeout=20, env=env, check=False)
+    if check.returncode != 0:
+        raise rest.BrainError("%s is readable by other Windows users" % path)
+    with open(path, encoding="utf-8") as fh:
+        return fh.read().strip()
 
 
 def main(argv=None, transport=None) -> int:
@@ -88,8 +115,7 @@ def main(argv=None, transport=None) -> int:
         print("bridge.json or brain-kit cannot be used: %s" % exc, file=sys.stderr)
         return 2
     try:
-        token = rest.read_token(g.get("token_env", "BRIDGE_GITLAB_TOKEN"),
-                                default_file=g.get("token_file", rest.DEFAULT_TOKEN_FILE))
+        token = _read_token(rest, g)
     except (OSError, rest.BrainError) as exc:
         print("the bridge's token cannot be read: %s" % exc, file=sys.stderr)
         return 2

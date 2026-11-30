@@ -12,8 +12,9 @@ app、怎么配团队运行机。
 ## 1. 前提
 
 1. KiroCrew 0.11 或更新，已经装好并登录。
-2. macOS 或 Linux。Windows：用 WSL 里的 KiroCrew。
-3. 这台机器上有 `git` 和 `python3`（3.8 或更新）。macOS 上没有的话，运行 `xcode-select --install`。
+2. macOS、Linux，或 Windows 10/11。Windows 原生版支持本机需求开发、团队运行机和长期 signer。
+3. 这台机器上有 `git` 和 Python（3.8 或更新）。macOS/Linux 命令通常是 `python3`，Windows 通常是 `python`。
+   macOS 上没有的话，运行 `xcode-select --install`。
 
 ## 2. 安装
 
@@ -32,6 +33,25 @@ app、怎么配团队运行机。
 **更新（Updates）**，在 **Brain 交付** 那一行点 **更新（Update）**。数据和设置都留着。这个提示是 KiroCrew 给的：
 只有按上面从 GitHub 的 release 分支装的 app 才有；从本机目录装的，照上面的步骤重装一次。
 
+### Windows 原生版（从源码目录安装）
+
+Windows 版先在 PowerShell 里准备一次本地应用包：
+
+```powershell
+git clone --recurse-submodules https://github.com/ai-for-developer/brain-kit.git "$HOME\brain-kit"
+Set-ExecutionPolicy -Scope Process Bypass
+& "D:\dev\AI\kirocrew-app-brain-main\scripts\windows-prepare.ps1"
+```
+
+脚本会检查 Python、Git、Node.js 22+，把 brain-kit 复制到应用的 `vendor/brain-kit`，构建 UI，并编译检查
+Windows 相关的 Python 模块。然后到 **Apps → Discover → Sources（齿轮）→ 从本机目录安装**，选择
+`D:\dev\AI\kirocrew-app-brain-main`。信任确认和「启用并允许控制聊天」仍由你在 KiroCrew 页面完成。
+
+Windows 版已经处理盘符路径、Git/Python/kirocrew 命令定位、原生文件选择窗口、UTF-8 命令输出和进程树终止。
+团队运行机使用 Windows 跨进程文件锁和当前用户专用 ACL；长期 signer 以独立进程组运行，app 或 KiroCrew 重启后会按 PID、
+命令行和配置摘要校验并自动恢复。Windows 的一键建运行机采用「签名服务和 app 同一个用户」模式，不提供 Linux/macOS 上用
+独立 `brainbridge` 系统用户形成的额外隔离边界。
+
 ## 3. 第一次打开
 
 1. 侧边栏打开 **Brain 交付** → **设置**。
@@ -46,8 +66,15 @@ app、怎么配团队运行机。
 4. 点右上的 **导入仓库**，导入你的项目仓库。
 5. GitLab（仓库用 GitLab 时）：
    - 用户名：导入时检查里「你是谁」那一行（以后在 **设置** 的「仓库」里也能改），填你的 GitLab 用户名。
-   - token：在 GitLab 网页上建一个有 `api` 权限的个人 token。自己把它存进 `~/.brain/gitlab-token`，再运行
-     `chmod 600 ~/.brain/gitlab-token`（别人能读的话，brain-kit 不会读它）。不要把 token 贴进聊天。
+   - token：在 GitLab 网页上建一个有 `api` 权限的个人 token。自己把它存进 `~/.brain/gitlab-token`。macOS/Linux
+     运行 `chmod 600 ~/.brain/gitlab-token`；Windows 在 PowerShell 中运行下面的命令，只保留当前用户、SYSTEM 和管理员访问。
+     不要把 token 贴进聊天。
+
+     ```powershell
+     $p = "$HOME\.brain\gitlab-token"
+     $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+     icacls $p /inheritance:r /grant:r "*$sid`:(F)" "*S-1-5-18`:(F)" "*S-1-5-32-544`:(F)"
+     ```
 
 ## 4. 验证关卡（必须做）
 
@@ -114,7 +141,8 @@ app、怎么配团队运行机。
 ## 还没实测的
 
 - 从这个 GitHub 来源安装、启用弹窗（信任和 sessionApproval）：只在一个隔离的本机 KiroCrew 里试过从本地装，没在真机上走过。
-- Linux 和 WSL：没试过。
+- Linux、WSL 和 Windows 原生完整流程：Windows 的文件锁、ACL、进程树、signer 发现/停止/恢复已做针对性测试；由于本机没有
+  brain-kit 源码，尚未走完真实 GitLab 上的一键建运行机、签名、接单、巡检和重启恢复端到端流程。
 - 第 4 节的关卡在 app 开的 brain-dev-crew 会话里：没在真机上试过，所以必须自己验证。
 - 第 5 节那段话：没试过。KiroCrew 会话的沙箱可能不让它读 `~/.kiro/crew` 或写 `~/.kiro/agents`，那就去「设置」页点修复按钮。
 

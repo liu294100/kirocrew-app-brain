@@ -3,10 +3,11 @@
 import os as _os
 import re as _re
 import shutil as _shutil
+import sys as _sys
 from pathlib import Path as _Path
 
 APP_NAME = "brain"
-VERSION = "0.5.5"
+VERSION = "0.5.8"
 # what the team runner's owner does when KiroCrew will not let this app set a run's session to trust (its 403
 # session_approval_not_granted): the app's page in KiroCrew's dashboard and its buttons, as KiroCrew 0.14 names them
 # in English and in its zh-CN dashboard (enable_and_allow_chat_control, enable, disable). The MR says it (team/
@@ -60,26 +61,40 @@ def _binary(env: str, preferred: tuple, name: str) -> str:
     if _os.environ.get(env):
         return _os.environ[env]
     for path in preferred:
-        if _os.access(path, _os.X_OK):
+        if path and _os.access(path, _os.X_OK):
             return path
-    path = _os.pathsep.join([_os.environ.get("PATH", ""), "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"])
+    extra = [] if _os.name == "nt" else ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"]
+    path = _os.pathsep.join([_os.environ.get("PATH", ""), *extra])
     return _shutil.which(name, path=path) or name
 
 
+_WIN_GIT = tuple(
+    _os.path.join(root, "Git", "cmd", "git.exe")
+    for root in (_os.environ.get("ProgramFiles", ""), _os.environ.get("LOCALAPPDATA", ""))
+    if root
+)
 # The real git before macOS's /usr/bin/git, an xcrun shim that costs ~30 ms per call.
-GIT_BIN = _binary("BRAIN_APP_GIT", ("/opt/homebrew/bin/git", "/usr/local/bin/git",
+GIT_BIN = _binary("BRAIN_APP_GIT", _WIN_GIT + ("/opt/homebrew/bin/git", "/usr/local/bin/git",
                                     "/Library/Developer/CommandLineTools/usr/bin/git",
                                     "/Applications/Xcode.app/Contents/Developer/usr/bin/git"), "git")
-# python3 for brain-kit's CLI: the system one (brain-kit is stdlib-only, 3.8+), not the gateway's bundled interpreter.
-PYTHON_BIN = _binary("BRAIN_APP_PYTHON", ("/usr/bin/python3", "/opt/homebrew/bin/python3", "/usr/local/bin/python3"),
-                     "python3")
+# Python for brain-kit's CLI: the person's Python on Windows; system python3 on macOS/Linux. brain-kit is stdlib-only.
+_WIN_PYTHON = (_shutil.which("python") or "", _sys.executable) if _os.name == "nt" else ()
+PYTHON_BIN = _binary("BRAIN_APP_PYTHON", _WIN_PYTHON + ("/usr/bin/python3", "/opt/homebrew/bin/python3",
+                                                        "/usr/local/bin/python3"),
+                     "python" if _os.name == "nt" else "python3")
 
 
 def kirocrew_bin() -> str:
-    """The kirocrew CLI (``~/.local/bin`` is not on the gateway's PATH); "" when there is none."""
+    """The kirocrew CLI (which may not be on the gateway's PATH); "" when there is none."""
     if _os.environ.get("BRAIN_APP_KIROCREW"):
         return _os.environ["BRAIN_APP_KIROCREW"]
-    for p in (_os.path.expanduser("~/.local/bin/kirocrew"), "/opt/homebrew/bin/kirocrew", "/usr/local/bin/kirocrew"):
+    candidates = (
+        _os.path.expanduser("~/.kiro/crew/kirocrew-bin/kirocrew.cmd"),
+        _os.path.expanduser("~/.local/bin/kirocrew"),
+        "/opt/homebrew/bin/kirocrew",
+        "/usr/local/bin/kirocrew",
+    )
+    for p in candidates:
         if _os.access(p, _os.X_OK):
             return p
     return _shutil.which("kirocrew") or ""

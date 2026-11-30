@@ -49,7 +49,7 @@ import time
 from typing import Any, Callable, Mapping, NamedTuple
 
 from .. import bk, deliveries, family, fastrow, lean_view, mrinfo, snapshot
-from ..constants import KEY_RE
+from ..constants import GIT_BIN, KEY_RE
 from ..repo import MAX_FILE, REFLECT_RE, Source, empty_facts, parse_branch, read_facts
 from . import sources
 from . import staging as staging_mod
@@ -705,13 +705,13 @@ def push_orphan(url: str, work: str, name: str, email: str) -> None:
     common = bk.m("common")
     if not os.path.isdir(os.path.join(work, "objects")):
         os.makedirs(work, mode=0o700, exist_ok=True)
-        subprocess.run(["git", "init", "-q", "--bare", work], check=True, capture_output=True)
+        subprocess.run([GIT_BIN, "init", "-q", "--bare", work], check=True, capture_output=True)
     env = dict(os.environ, GIT_AUTHOR_NAME=name, GIT_AUTHOR_EMAIL=email, GIT_COMMITTER_NAME=name,
                GIT_COMMITTER_EMAIL=email)
 
     def git(*args: str, stdin: str | None = None) -> str:
-        return subprocess.run(["git", "-C", work, *args], input=stdin, text=True, capture_output=True, check=True,
-                              env=env).stdout.strip()
+        return subprocess.run([GIT_BIN, "-C", work, *args], input=stdin, text=True, encoding="utf-8",
+                              errors="replace", capture_output=True, check=True, env=env).stdout.strip()
     blob = git("hash-object", "-w", "--stdin", stdin=README)
     tree = git("mktree", stdin="100644 blob %s\tREADME.md\n" % blob)
     commit = git("commit-tree", tree, "-m", "团队状态的分支 %s" % snapshot.SKIP_CI)
