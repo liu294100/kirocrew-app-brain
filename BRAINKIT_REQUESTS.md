@@ -41,6 +41,13 @@ preserve its current signature (`env_name`, `file_env`, `default_file`) while ch
 allow the current user, SYSTEM, Administrators and owner rights; refuse any other allow ACE. The Brain app keeps this
 logic in its own token reader until brain-kit exposes it, and does not monkey-patch `brainkit.rest.read_token`.
 
+### Branch-selection and integration-target policy
+
+Wanted: brain-kit should expose an explicit start base branch and a hand-off / parent integration target. The App can safely
+select a verified local or origin branch before `brain start`, but cannot change brain-kit's later default-branch merge
+semantics without a public interface. The desired policy is: task branches start from a configured development branch,
+children merge into their parent/integration branch, and `main` / `master` require a human MR merge by default.
+
 ## Still needed
 
 ### Must-have: the signer is the boundary and still copies these

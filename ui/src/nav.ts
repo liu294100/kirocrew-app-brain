@@ -33,7 +33,7 @@
  */
 import { STATE_LABEL, type ReqState, type RunKey } from './types'
 
-export type ViewKind = 'overview' | 'item' | 'board' | 'new' | 'brain' | 'todo' | 'team' | 'settings' | 'import'
+export type ViewKind = 'overview' | 'item' | 'board' | 'new' | 'usage' | 'brain' | 'todo' | 'team' | 'settings' | 'import'
 export type ItemFrom = 'overview' | 'todo' | 'brain' | 'board' | 'team'
 export type BoardFrom = 'overview' | 'item' | 'todo'
 export type BoardFocus = 'accept' | 'checks' | 'lanes' | 'feed'
@@ -69,6 +69,7 @@ export type View =
   | ({ kind: 'item' } & ItemEntry)
   | ({ kind: 'board' } & BoardEntry)
   | ({ kind: 'new' } & NewEntry)
+  | { kind: 'usage' }
   | ({ kind: 'brain' } & BrainEntryRef)
   | { kind: 'todo' }
   | { kind: 'team' }
@@ -164,7 +165,7 @@ export function parseView(search: string): View {
     if (KEY_RE.test(reflect)) v.reflect = reflect
     return v
   }
-  if (view === 'todo' || view === 'team' || view === 'settings') return { kind: view }
+  if (view === 'todo' || view === 'team' || view === 'settings' || view === 'usage') return { kind: view }
   if (view === 'import') {
     const path = q.get('path') ?? ''
     return { kind: 'import', ...(PATH_RE.test(path) ? { path } : {}) }
@@ -241,6 +242,6 @@ export function fileOfEntry(id: string): BrainFile | undefined {
 
 /** Each view's name, the one a crumb and ← 返回 say for the view a page was opened from (UI问题清单 REST-16, 17). */
 export const VIEW_NAME: Record<ViewKind, string> = {
-  overview: '交付总览', item: '需求现状', board: '运行过程', new: '开需求', brain: 'Brain', todo: '待办', team: '运行机',
+  overview: '交付总览', item: '需求现状', board: '运行过程', new: '开需求', usage: '用量/快捷', brain: 'Brain', todo: '待办', team: '运行机',
   settings: '设置', import: '导入仓库',
 }

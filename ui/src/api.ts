@@ -46,6 +46,12 @@ export const paths = {
   intakeNext: (repo: string) => `${BASE}/intake/next?repo=${enc(repo)}`,
   intakeCheck: () => `${BASE}/intake/check`,
   intakeStart: () => `${BASE}/intake/start`,
+  /** available base branches for a quick task */
+  quickOptions: (repo: string) => `${BASE}/quick/options?repo=${enc(repo)}`,
+  /** create a Fast task with no local developer session */
+  quickStart: () => `${BASE}/quick/start`,
+  /** live credits / turns / tool-call aggregation for Brain sessions */
+  usage: () => `${BASE}/usage`,
   /** 选文件… / 选文件夹…: this machine's own file dialog */
   pick: () => `${BASE}/pick`,
   crew: () => `${BASE}/crew`,

@@ -1564,6 +1564,68 @@ class Service:
                 out["session_error"] = str(exc)
         return out
 
+    async def quick_options(self, rid: str) -> dict[str, Any]:
+        repo = self._repo(rid)
+        refs = await asyncio.to_thread(repo.git.refs, "refs/remotes/origin/", "refs/heads/")
+        names = set()
+        for ref in refs:
+            if ref.startswith("refs/remotes/origin/"):
+                name = ref[len("refs/remotes/origin/"):]
+                if name != "HEAD":
+                    names.add(name)
+            elif ref.startswith("refs/heads/"):
+                names.add(ref[len("refs/heads/"):])
+        default = repo.cfg["default_branch"]
+        branches = [{"name": name, "important": name in ("main", "master") or name.startswith(("release/", "hotfix/"))}
+                    for name in sorted(names)]
+        return {"default_branch": default, "branches": branches}
+
+    async def quick_start(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Create a low-risk Fast task without opening a local developer session."""
+        repo = self._repo(str(body.get("repo") or ""))
+        title = " ".join(str(body.get("title") or "").split())[:200]
+        if not title:
+            raise AppError("写一句要做什么", "invalid_quick_task")
+        slug = "quick-%d" % int(time.time() * 1000)
+        base_branch = str(body.get("base_branch") or "").strip()
+        if base_branch in ("main", "master") or base_branch.startswith(("release/", "hotfix/")):
+            if body.get("confirm_important") is not True:
+                raise AppError("这是重要分支：确认后才能从它创建快捷任务", "important_branch_confirmation")
+        start_body = {"slug": slug, "title": title, "key": "", "docs": [], "text": "", "classification": "",
+                      "business": "", "consent": False, "exclude": [], "paths": body.get("paths") or [],
+                      "fast": True, "base_branch": base_branch, "open_session": False, "trust": False}
+        out = await self.intake_start({"repo": repo.id, **start_body})
+        out["quick"] = True
+        out["next"] = "快捷任务已建好：需要 AI 写代码时，在需求现状里打开会话；也可以按正常流程交接给运行机。"
+        return out
+
+    async def usage_view(self) -> dict[str, Any]:
+        """Aggregate the live session metrics KiroCrew currently exposes."""
+        rows: list[dict[str, Any]] = []
+        total_credits = 0.0
+        total_turns = total_tools = known_credits = 0
+        for info in self.sessions.roots():
+            stats = self.sessions.slot_stats(info.slot) or {}
+            credits = self.sessions.slot_credits(info.slot)
+            if credits is not None:
+                total_credits += float(credits)
+                known_credits += 1
+            turns = int(stats.get("turns") or info.turns or 0)
+            tools = int(stats.get("tools") or stats.get("tool_count") or info.tool_count or 0)
+            total_turns += turns
+            total_tools += tools
+            repo = next((r for r in self.repos.values() if (info.cwd and os.path.realpath(info.cwd).startswith(
+                         os.path.realpath(r.path) + os.sep)) or (info.repo_folder and info.repo_folder == r.name)), None)
+            rows.append({"slot": info.slot, "repo": repo.id if repo else None, "repo_name": repo.name if repo else "",
+                         "key": info.key or None, "kind": info.kind or "local", "model": info.model or "",
+                         "requested_at": info.requested, "credits": round(float(credits), 3) if credits is not None else None,
+                         "input_tokens": None, "output_tokens": None, "turns": turns, "tool_calls": tools,
+                         "done": bool(info.done)})
+        rows.sort(key=lambda x: float(x["requested_at"]), reverse=True)
+        return {"totals": {"credits": round(total_credits, 3), "sessions": len(rows), "sessions_with_credits": known_credits,
+                           "turns": total_turns, "tool_calls": total_tools, "input_tokens": None, "output_tokens": None},
+                "token_detail": "unavailable", "sessions": rows}
+
     # ---- 大需求拆成小需求 -------------------------------------------------------------------------------- #
 
     def _member(self, rid: str, key: str) -> tuple[Repo, dict[str, Any], dict[str, Any] | None, str | None]:

@@ -176,12 +176,16 @@ def clean_body(repo: Repo, body: dict[str, Any], *, start: bool) -> dict[str, An
         raise IntakeError("「快速」和「大需求」只能选一个")
     exclude = _lines(body.get("exclude"), 30)
     paths = expected_paths(body.get("paths"))
+    base_branch = str(body.get("base_branch") or "").strip()
+    if base_branch and (not re.match(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$", base_branch)
+                        or ".." in base_branch or "@{" in base_branch):
+        raise IntakeError("基线分支格式不对")
     for p in paths:
         if not re.match(r"^[A-Za-z0-9_./*-][A-Za-z0-9_./* -]{0,199}$", p) or ".." in p or p.startswith("/"):
             raise IntakeError("预计改动的路径要是仓库里的相对路径（列表，或用逗号、空格分开的一串）：%s" % p)
     return {"slug": slug, "title": title, "key": key, "docs": [os.path.expanduser(d) for d in docs], "text": text,
             "classification": cls, "business": business, "consent": body.get("consent") is True,
-            "exclude": exclude, "paths": paths, "fast": body.get("fast") is True}
+            "exclude": exclude, "paths": paths, "fast": body.get("fast") is True, "base_branch": base_branch}
 
 
 @contextlib.contextmanager
@@ -457,9 +461,11 @@ def start(repo: Repo, body: dict[str, Any], work_root: str, *, local_only: bool 
             raise IntakeError(offer["why"])
     wt = _worktree_for(repo, work_root, b["slug"])
     wt.parent.mkdir(parents=True, exist_ok=True)
-    d = repo.cfg["default_branch"]
-    base = next((r for r in ("refs/remotes/origin/" + d, "refs/heads/" + d, "HEAD")
-                 if repo.git.ok("rev-parse", "-q", "--verify", r + "^{commit}")), "HEAD")
+    d = b["base_branch"] or repo.cfg["default_branch"]
+    base = next((r for r in ("refs/remotes/origin/" + d, "refs/heads/" + d)
+                 if repo.git.ok("rev-parse", "-q", "--verify", r + "^{commit}")), "")
+    if not base:
+        raise IntakeError("找不到基线分支 %s：先从远端取最新，或换一个分支" % d)
     p = repo.git.run("worktree", "add", "-q", "--detach", str(wt), base, timeout=120)
     if p.returncode != 0:
         raise IntakeError("建工作区失败：%s" % (p.stderr or p.stdout).strip()[:300])

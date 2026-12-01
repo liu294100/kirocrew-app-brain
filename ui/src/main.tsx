@@ -46,6 +46,7 @@ import type { ViewProps } from './views/props'
 import { RunnerStatusPage } from './views/RunnerStatus'
 import { SettingsView } from './views/Settings'
 import { TeamPage } from './views/Team'
+import { UsageView } from './views/Usage'
 import { TodoView } from './views/Todo'
 
 /** /status is read again this often (and after every write that changes it). */
@@ -187,6 +188,8 @@ export default function BrainApp({ pollMs }: { pollMs?: number } = {}) {
   } else if (v.kind === 'new') {
     const { kind: _k, ...entry } = v
     body = <NewView key={n} entry={entry} {...props} />
+  } else if (v.kind === 'usage') {
+    body = <UsageView key={n} {...props} />
   } else if (v.kind === 'brain') {
     const { kind: _k, ...entry } = v
     body = <BrainPage key={n} entry={entry} {...props} />

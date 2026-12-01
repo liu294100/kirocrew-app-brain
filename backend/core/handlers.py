@@ -145,6 +145,18 @@ def build_routes(svc: Any, AppRoute: Any, *, web: Any = None, is_owner: Any = No
     async def intake_start(request: Any) -> Any:
         return kit.json(await svc.intake_start(await kit.body(request)))
 
+    async def quick_options(request: Any) -> Any:
+        rid = str(request.query.get("repo") or "")
+        if not REPO_ID_RE.match(rid):
+            raise AppError(NO_REPO, "invalid_repo")
+        return kit.json(await svc.quick_options(rid))
+
+    async def quick_start(request: Any) -> Any:
+        return kit.json(await svc.quick_start(await kit.body(request)))
+
+    async def usage(request: Any) -> Any:
+        return kit.json(await svc.usage_view())
+
     # 选文件… / 选文件夹… (开需求's documents): a fixed command opens this machine's own dialog; only the kind is read
     async def pick(request: Any) -> Any:
         return kit.json(await svc.pick((await kit.body(request)).get("kind")))
@@ -294,6 +306,9 @@ def build_routes(svc: Any, AppRoute: Any, *, web: Any = None, is_owner: Any = No
         AppRoute("GET", "/intake/next", kit.guarded(intake_next)),
         AppRoute("POST", "/intake/check", kit.guarded(intake_check)),
         AppRoute("POST", "/intake/start", kit.guarded(intake_start)),
+        AppRoute("GET", "/quick/options", kit.guarded(quick_options)),
+        AppRoute("POST", "/quick/start", kit.guarded(quick_start)),
+        AppRoute("GET", "/usage", kit.guarded(usage)),
         AppRoute("POST", "/pick", kit.guarded(pick)),
         AppRoute("GET", "/crew", kit.guarded(crew)),
         AppRoute("POST", "/crew/fix", kit.guarded(crew_fix)),
