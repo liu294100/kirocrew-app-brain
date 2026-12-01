@@ -140,7 +140,7 @@ def test_each_problem_kind_is_found_and_the_session_is_told_each_with_its_ids(bk
     assert "   > 百分比要限制在 0-100\n   > 超出就报错" in rv
     helper = ("/usr/bin/python3 -I /app/backend/core/team/patrol_reply.py --config /setup/bridge.json --brainkit /kit "
               "--project grp/repo --mr 3")
-    assert helper + " --discussion <讨论号> '回复的话'" in rv and helper + " --note '总结的话'" in rv
+    assert helper + " --discussion <讨论号> -" in rv and helper + " --note -" in rv
     assert "变量名改一下" not in rv and "整体可以" not in rv and "这个早改好了" not in rv
     assert "git push origin HEAD:feature（不加 --force）" in rv
     # both turns end: the review is answered, the pipeline worked once; the conflict goes out

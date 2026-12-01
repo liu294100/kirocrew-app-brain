@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import os
 from typing import BinaryIO
 
@@ -38,8 +39,14 @@ def try_lock(fh: BinaryIO) -> bool:
         else:
             return True
         return True
-    except (BlockingIOError, OSError):
+    except BlockingIOError:
         return False
+    except OSError as exc:
+        # POSIX EAGAIN/EACCES and Windows ERROR_LOCK_VIOLATION are contention;
+        # a different I/O failure must reach the caller instead of spinning forever.
+        if exc.errno in (errno.EACCES, errno.EAGAIN) or getattr(exc, "winerror", None) in (33, 36):
+            return False
+        raise
 
 
 def unlock(fh: BinaryIO) -> None:

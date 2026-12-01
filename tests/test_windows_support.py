@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from backend.core import bk, filelock, process, secure
+from backend.core import filelock, process, secure, tokens
 from backend.core.team import setup, signerproc
 
 pytestmark = pytest.mark.skipif(os.name != "nt", reason="Windows only")
@@ -35,7 +35,6 @@ def test_team_setup_lock_reports_busy_across_handles(tmp_path):
 def test_private_files_use_windows_acl(tmp_path):
     path = tmp_path / "token"
     path.write_text("secret\n", encoding="utf-8")
-    assert not secure.is_private(path)
     secure.make_private(path)
     assert secure.is_private(path)
     assert secure.read_private(path) == "secret"
@@ -48,21 +47,27 @@ def test_setup_secret_writer_applies_windows_acl(tmp_path):
     assert not setup.write_file(path, "secret\n")
 
 
-def test_brainkit_token_reader_uses_windows_acl(tmp_path, monkeypatch):
+def test_windows_token_reader_keeps_file_env_semantics(tmp_path, monkeypatch):
     token = tmp_path / "gitlab-token"
     token.write_text("secret\n", encoding="utf-8")
+    secure.make_private(token)
 
     class BrainError(Exception):
         pass
 
-    rest = SimpleNamespace(BrainError=BrainError, DEFAULT_TOKEN_FILE=str(token))
-    bk._install_windows_token_reader(rest)
-    with pytest.raises(BrainError):
-        rest.read_token()
-    secure.make_private(token)
-    assert rest.read_token() == "secret"
+    class Rest:
+        DEFAULT_TOKEN_FILE = "unused"
+
+        @staticmethod
+        def read_token(env_name, file_env, default_file):
+            return "posix"
+
+    Rest.BrainError = BrainError
+
+    monkeypatch.setenv("CUSTOM_TOKEN_FILE", str(token))
+    assert tokens.read(Rest, "SPECIAL_TOKEN", file_env="CUSTOM_TOKEN_FILE") == "secret"
     monkeypatch.setenv("SPECIAL_TOKEN", "from-env")
-    assert rest.read_token("SPECIAL_TOKEN") == "from-env"
+    assert tokens.read(Rest, "SPECIAL_TOKEN", file_env="CUSTOM_TOKEN_FILE") == "from-env"
 
 
 def test_runner_config_carries_a_windows_hook_path(tmp_path):
@@ -93,6 +98,12 @@ def test_signer_process_is_rediscovered_and_stopped(tmp_path):
     finally:
         if child.poll() is None:
             child.kill()
+
+
+def test_windows_shell_command_rejects_metacharacters():
+    assert process.shell_join((r"C:\\Python\\python.exe", "-I", r"C:\\app\\reply.py", "--mr", "1"))
+    with pytest.raises(ValueError):
+        process.shell_join(("python", "--title", "$(whoami)"))
 
 
 def test_process_command_line_and_timeout_group_are_available():

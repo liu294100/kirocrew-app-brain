@@ -17,6 +17,7 @@ import json
 import os
 import tempfile
 import threading
+import time
 from pathlib import Path
 from typing import Iterator
 
@@ -25,6 +26,7 @@ from .constants import REPO_ID_RE
 
 DAMAGED = ("仓库编号的记录 %s 坏了，也没有好的备份：这次先不认列表里的仓库，免得记录记到别的仓库上。"
            "在设置里点「按记录重建编号」")
+LOCK_WAIT_S = 10.0
 
 
 def _read(path: Path) -> tuple[dict[str, str], int] | None:
@@ -111,8 +113,11 @@ class RepoIds:
     def _file_lock(self) -> Iterator[None]:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with open(self.path.with_name(self.path.name + ".lock"), "a+b") as fh:
+            deadline = time.monotonic() + LOCK_WAIT_S
             while not filelock.try_lock(fh):
-                threading.Event().wait(0.05)
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("timed out waiting for repository id lock")
+                time.sleep(0.05)
             try:
                 yield
             finally:

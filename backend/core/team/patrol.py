@@ -763,12 +763,12 @@ def message(item: PatrolItem, path: str, helper: Helper) -> str:
             "- 提交写清楚改了什么，推到 origin 的 %s：git push origin HEAD:%s（不加 --force）。" % (item.source_branch,
                                                                                   item.source_branch)]
     if any(isinstance(p, Review) for p in item.problems):
-        out += ["- 上面每条评审意见都回复（改了什么，或者为什么不同意），讨论号换成那条意见的：",
-                "  %s --discussion <讨论号> '回复的话'" % cmd]
+        out += ["- 上面每条评审意见都回复（改了什么，或者为什么不同意）。命令的正文从标准输入读取，避免把 MR 内容拼进 shell：",
+                "  %s --discussion <讨论号> -" % cmd]
     if any(isinstance(p, Comment) for p in item.problems):
         out += ["- 上面每条 MR 上的评论都回复一条：它没有讨论可回，就在 MR 上发，先引用它的原话（每行前面加 > ），再说改了什么，"
-                "或者为什么不同意：", "  %s --note '回复的话'" % cmd]
-    out += ["- 最后在 MR 上发一条简短的总结：", "  %s --note '总结的话'" % cmd,
+                "或者为什么不同意。命令的正文从标准输入读取：", "  %s --note -" % cmd]
+    out += ["- 最后在 MR 上发一条简短的总结（正文从标准输入读取）：", "  %s --note -" % cmd,
             "- 有修不了的，用 --note 在 MR 上说清楚修不了什么，然后停下。"]
     return "\n".join(out)
 

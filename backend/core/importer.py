@@ -72,8 +72,7 @@ CRED_RE = re.compile(r"(?i)\b((?:https?|ssh|git)://)[^/@\s]+@")
 NOT_GITLAB = {"github.com", "www.github.com", "bitbucket.org", "codeberg.org"}
 SSH_HOST_PREFIXES = ("ssh.", "altssh.")    # a GitLab's SSH-only host name in front of its web host
 if os.name == "nt":
-    _where = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "where.exe")
-    FALSE_BIN = _where if os.path.isfile(_where) else (shutil.which("where") or "where.exe")
+    FALSE_BIN = os.path.join(os.path.dirname(__file__), "askpass.cmd")
 else:
     FALSE_BIN = shutil.which("false") or "/usr/bin/false"
 
@@ -134,7 +133,7 @@ def checked_path(raw: Any, what: str = "目录") -> str:
     if not os.path.isabs(p):
         raise ImportFail("%s要写绝对路径（Windows 用 C:\\\\...，macOS/Linux 用 /... 或 ~）：%s" % (what, s),
                          "invalid_path")
-    if ".." in p.split(os.sep):
+    if ".." in re.split(r"[\\/]", p):
         raise ImportFail("%s里不要有 ..：直接写完整的路径" % what, "invalid_path")
     p = os.path.normpath(p)
     link = planted_link(p)

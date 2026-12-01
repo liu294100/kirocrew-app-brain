@@ -275,8 +275,10 @@ class Busy(Exception):
 @contextlib.contextmanager
 def guard(path: Union[str, os.PathLike]) -> Iterator[Optional[int]]:
     """One brain handoff per requirement, also across a restart of the app: an exclusive flock on *path*, its file
-    handed to brain handoff (run's *hold*), so the lock stays until brain handoff exits, even when the app stops first.
-    Yields the file to hand over; raises Busy while another holds it."""
+    handed to brain handoff on POSIX, so the lock stays until brain handoff exits even when the app stops first.
+    Windows cannot pass this file descriptor to the child; there it protects the live app only and ``stop_stale``
+    recovers an abandoned process from its holder note. Yields the file descriptor when it is inheritable, else None;
+    raises Busy while another live app holds it."""
     os.makedirs(os.path.dirname(os.fspath(path)) or ".", exist_ok=True)
     with open(path, "a+b") as fh:
         if not filelock.try_lock(fh):

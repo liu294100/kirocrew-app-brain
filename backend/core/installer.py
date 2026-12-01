@@ -38,6 +38,7 @@ from urllib.parse import quote
 
 from . import bk
 from . import problems
+from . import tokens
 from .constants import GIT_BIN
 from .importer import (CTRL_RE, DEFAULT_BRANCH, GIT_TIMEOUT_S, KIT, LINKS_REFUSED, PREFIX_RE, PROJECT_RE,
                        STATUS_TIMEOUT_S, ImportFail, Records, _status_rows, base_ref, bytecode, default_branch,
@@ -694,7 +695,7 @@ def publish(top: str, records: Records, confirm: dict[str, Any], *, transport: A
         return out
     rest = bk.m("rest")
     try:
-        tok = rest.read_token()
+        tok = tokens.read(rest)
     except Exception as exc:  # noqa: BLE001 - a token file others can read is refused, as brain-kit does
         out.update(ok=True, text="推上去了。GitLab 令牌读不了（%s），MR 要你自己开：用下面的命令或链接。" %
                    str(exc).split("\n", 1)[0][:200])

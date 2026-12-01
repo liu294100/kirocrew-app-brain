@@ -31,21 +31,27 @@ app、怎么配团队运行机。
 
 升级：有新版时，app 顶上 **Brain 交付** 旁边会写「有新版 v…」。到 KiroCrew 的 **Apps** → **Discover（发现）** →
 **更新（Updates）**，在 **Brain 交付** 那一行点 **更新（Update）**。数据和设置都留着。这个提示是 KiroCrew 给的：
-只有按上面从 GitHub 的 release 分支装的 app 才有；从本机目录装的，照上面的步骤重装一次。
+只有按上面从 GitHub 的 release 分支装的 app 才有；从本机目录装的，重新运行本地准备脚本并在 **Apps → Library** 选择
+**更新（Update）**。
 
-### Windows 原生版（从源码目录安装）
+### Windows 本地源码开发
 
-Windows 版先在 PowerShell 里准备一次本地应用包：
+`release` 分支是 Windows、macOS、Linux 的正式安装来源：它包含由发布脚本按固定 commit 组装的 brain-kit 和
+AI-DLC Lean，安装时不需要 Node.js 或另一个 brain-kit 检出。
+
+仅当你在本机修改 `main` 源码、需要从本机目录安装时，才在 PowerShell 里运行准备脚本。它从两个**指定 commit**导出
+brain-kit 和 Lean 到被 Git 忽略的 `vendor/` 目录，构建 UI；不会把 vendor 内容提交到源码分支。
 
 ```powershell
-git clone --recurse-submodules https://github.com/ai-for-developer/brain-kit.git "$HOME\brain-kit"
-Set-ExecutionPolicy -Scope Process Bypass
-& "D:\dev\AI\kirocrew-app-brain-main\scripts\windows-prepare.ps1"
+$repo = "C:\path\to\kirocrew-app-brain"
+& "$repo\scripts\windows-prepare.ps1" `
+  -BrainKitPath "$HOME\src\brain-kit" `
+  -LeanPath "$HOME\src\aidlc-lean"
 ```
 
-脚本会检查 Python、Git、Node.js 22+，把 brain-kit 复制到应用的 `vendor/brain-kit`，构建 UI，并编译检查
-Windows 相关的 Python 模块。然后到 **Apps → Discover → Sources（齿轮）→ 从本机目录安装**，选择
-`D:\dev\AI\kirocrew-app-brain-main`。信任确认和「启用并允许控制聊天」仍由你在 KiroCrew 页面完成。
+脚本要求本地 checkout 已包含 release 脚本固定的 brain-kit commit 与其对应的 Lean commit，并检查 Python、Git、Node.js 22+、
+UI 构建和 Windows 相关 Python 模块。完成后到 **Apps → Discover → Sources（齿轮）→ 从本机目录安装**，选择 `$repo`。
+信任确认和「启用并允许控制聊天」仍由你在 KiroCrew 页面完成。
 
 Windows 版已经处理盘符路径、Git/Python/kirocrew 命令定位、原生文件选择窗口、UTF-8 命令输出和进程树终止。
 团队运行机使用 Windows 跨进程文件锁和当前用户专用 ACL；长期 signer 以独立进程组运行，app 或 KiroCrew 重启后会按 PID、
@@ -67,14 +73,16 @@ Windows 版已经处理盘符路径、Git/Python/kirocrew 命令定位、原生�
 5. GitLab（仓库用 GitLab 时）：
    - 用户名：导入时检查里「你是谁」那一行（以后在 **设置** 的「仓库」里也能改），填你的 GitLab 用户名。
    - token：在 GitLab 网页上建一个有 `api` 权限的个人 token。自己把它存进 `~/.brain/gitlab-token`。macOS/Linux
-     运行 `chmod 600 ~/.brain/gitlab-token`；Windows 在 PowerShell 中运行下面的命令，只保留当前用户、SYSTEM 和管理员访问。
-     不要把 token 贴进聊天。
+     运行 `chmod 600 ~/.brain/gitlab-token`。Windows 的 **Brain 交付 app** 会检查该文件的 ACL，只保留当前用户、SYSTEM 和管理员访问：
 
      ```powershell
      $p = "$HOME\.brain\gitlab-token"
      $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
      icacls $p /inheritance:r /grant:r "*$sid`:(F)" "*S-1-5-18`:(F)" "*S-1-5-32-544`:(F)"
      ```
+
+     brain-kit 的独立终端命令尚未原生识别 Windows ACL；在其上游加入 ACL 支持前，运行 `brain handoff` 等命令时请由你在当前
+     PowerShell 会话中临时设置 `GITLAB_TOKEN`，不要持久化或贴到聊天。
 
 ## 4. 验证关卡（必须做）
 

@@ -16,7 +16,7 @@ import shlex
 import urllib.parse
 from typing import Any, Mapping
 
-from . import bk, flowview
+from . import bk, flowview, tokens
 from .installer import new_mr_link
 
 KIT = ".brain/kit.json"
@@ -238,7 +238,7 @@ def fast_mr(top: str, default: str, want: bool, base: str, project: str, *, tran
     tok = ""
     if not why:
         try:
-            tok = rest.read_token()
+            tok = tokens.read(rest)
         except Exception as exc:  # noqa: BLE001 - a token file others can read is refused, as brain-kit does
             why = "GitLab 令牌读不了（%s）" % str(exc).split("\n", 1)[0][:200]
         why = why or ("" if tok else "这台机器上没有 GitLab 令牌（放在 ~/.brain/gitlab-token 或环境变量 GITLAB_TOKEN 里，"

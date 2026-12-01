@@ -204,9 +204,9 @@ def test_a_fix_goes_to_a_brain_patrol_session_of_its_own_two_at_a_time_counting_
                  "1. 从 main 开分支 %s：git checkout -B %s（" % (branch, branch),
                  "能复现就先写一个测试复现它，再修；跑项目的测试",
                  "git push origin HEAD:%s（不加 --force）" % branch,
-                 "（命令会在描述末尾加上 Closes #1）",
-                 "   %s --open-mr --source %s --target main --title '修复：%s' '描述'" % (HELPER % 1, branch, ZERO),
-                 "   %s --note '回复的话'" % (HELPER % 1)):
+                 "标题和说明由你自己填写，不要把 Issue/MR 的原始标题直接拼进 shell",
+                 "   %s --open-mr --source %s --target main --title <你自己填写的标题> -" % (HELPER % 1, branch),
+                 "   %s --note -" % (HELPER % 1)):
         assert said in msg, said
     held = w.watch.held()
     assert [(c["kind"], c["key"], c["ref"]) for c in held] == [

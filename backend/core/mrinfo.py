@@ -36,7 +36,7 @@ import time
 from typing import Any
 from urllib.parse import quote
 
-from . import bk, problems
+from . import bk, problems, tokens
 from .constants import QUESTION_ID
 
 TTL_S = 60.0
@@ -98,7 +98,7 @@ def client(base: str, transport: Any = None) -> Any | None:
     """brain-kit's GitLab client with this machine's token (the person's own), None without a GitLab address or a
     token; brain-kit's error for a token file others can read."""
     rest = bk.m("rest")
-    tok = rest.read_token()
+    tok = tokens.read(rest)
     return rest.GitLab(base, tok, transport) if base and tok else None
 
 

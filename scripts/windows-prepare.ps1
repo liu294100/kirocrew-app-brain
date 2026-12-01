@@ -1,6 +1,7 @@
 [CmdletBinding()]
 param(
-    [string]$BrainKitPath = (Join-Path $HOME "brain-kit"),
+    [string]$BrainKitPath = (Join-Path $HOME "src\brain-kit"),
+    [string]$LeanPath = (Join-Path $HOME "src\aidlc-lean"),
     [switch]$SkipTests,
     [switch]$SkipBuild
 )
@@ -8,11 +9,27 @@ param(
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
 $Root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+$BrainKitCommit = "432fe84d464c08350a6ae6c186b2d670d3d99254"
 
 function Require-Command([string]$Name) {
     $cmd = Get-Command $Name -ErrorAction SilentlyContinue
     if (-not $cmd) { throw "Cannot find $Name. Install it and reopen PowerShell." }
     return $cmd.Source
+}
+
+function Resolve-GitCommit([string]$Repository, [string]$Revision, [string]$Label) {
+    $resolved = (& $git -C $Repository rev-parse --verify "$Revision^{commit}").Trim()
+    if ($LASTEXITCODE -ne 0 -or -not $resolved) { throw "$Label commit $Revision is unavailable in $Repository." }
+    return $resolved
+}
+
+function Export-GitTree([string]$Repository, [string]$Commit, [string]$Destination) {
+    $archive = Join-Path $stage ([IO.Path]::GetRandomFileName() + ".zip")
+    & $git -C $Repository archive --format=zip "--output=$archive" $Commit
+    if ($LASTEXITCODE -ne 0) { throw "git archive failed for $Commit." }
+    New-Item -ItemType Directory -Path $Destination -Force | Out-Null
+    Expand-Archive -Path $archive -DestinationPath $Destination -Force
+    Remove-Item $archive -Force
 }
 
 $python = Require-Command "python"
@@ -24,18 +41,41 @@ Write-Host "Python ${pythonVersion}: $python"
 Write-Host "Git: $git"
 
 $brainKit = Resolve-Path $BrainKitPath -ErrorAction SilentlyContinue
+$lean = Resolve-Path $LeanPath -ErrorAction SilentlyContinue
 if (-not $brainKit -or -not (Test-Path (Join-Path $brainKit "brainkit\__init__.py"))) {
-    throw "brain-kit was not found at $BrainKitPath. Clone it with submodules before running this script."
+    throw "brain-kit was not found at $BrainKitPath. Clone the documented brain-kit repository first."
 }
-if (-not (Test-Path (Join-Path $brainKit "vendor\aidlc-lean\install.sh"))) {
-    throw "brain-kit is missing AI-DLC Lean. Run 'git submodule update --init --recursive' in $BrainKitPath."
+if (-not $lean -or -not (Test-Path (Join-Path $lean "install.sh"))) {
+    throw "AI-DLC Lean was not found at $LeanPath. Clone the documented aidlc-lean repository first."
 }
 
-$vendor = Join-Path $Root "vendor\brain-kit"
-New-Item -ItemType Directory -Path $vendor -Force | Out-Null
-Write-Host "Copying brain-kit into the local app package: $vendor"
-& robocopy $brainKit.Path $vendor /E /XD .git tests __pycache__ /XF *.pyc /NFL /NDL /NJH /NJS /NP | Out-Null
-if ($LASTEXITCODE -gt 7) { throw "robocopy failed with exit code $LASTEXITCODE." }
+$brainCommit = Resolve-GitCommit $brainKit.Path $BrainKitCommit "brain-kit"
+$leanCommit = (& $git -C $brainKit.Path rev-parse "$brainCommit`:vendor/aidlc-lean").Trim()
+if ($LASTEXITCODE -ne 0 -or -not $leanCommit) { throw "brain-kit $brainCommit does not pin AI-DLC Lean." }
+$leanCommit = Resolve-GitCommit $lean.Path $leanCommit "AI-DLC Lean"
+Write-Host "Using pinned brain-kit $brainCommit and AI-DLC Lean $leanCommit"
+
+$stage = Join-Path ([IO.Path]::GetTempPath()) ("brain-windows-" + [guid]::NewGuid().ToString("N"))
+try {
+    New-Item -ItemType Directory -Path $stage -Force | Out-Null
+    $kitStage = Join-Path $stage "brain-kit"
+    $leanStage = Join-Path $stage "aidlc-lean"
+    Export-GitTree $brainKit.Path $brainCommit $kitStage
+    Export-GitTree $lean.Path $leanCommit $leanStage
+
+    $vendor = Join-Path $Root "vendor"
+    $target = Join-Path $vendor "brain-kit"
+    New-Item -ItemType Directory -Path $vendor -Force | Out-Null
+    if (Test-Path $target) { Remove-Item $target -Recurse -Force }
+    Move-Item $kitStage $vendor
+    $targetLean = Join-Path $target "vendor\aidlc-lean"
+    if (Test-Path $targetLean) { Remove-Item $targetLean -Recurse -Force }
+    New-Item -ItemType Directory -Path (Split-Path $targetLean) -Force | Out-Null
+    Move-Item $leanStage $targetLean
+}
+finally {
+    if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
+}
 
 if (-not $SkipBuild) {
     $node = Require-Command "node"
@@ -78,5 +118,6 @@ if ($LASTEXITCODE -ne 0) { throw "Python compile checks failed." }
 
 Write-Host ""
 Write-Host "Windows app directory is ready: $Root" -ForegroundColor Green
+Write-Host "The ignored vendor/brain-kit was assembled from the release pins, not from checkout HEAD."
 Write-Host "Next: KiroCrew > Apps > Discover > Sources > Install local directory. Select the directory above."
 Write-Host "Review the trust prompt, then choose Enable and allow chat control on the app page."

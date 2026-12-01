@@ -24,7 +24,7 @@ import time
 from dataclasses import dataclass
 from typing import Any, Callable
 
-from . import bk
+from . import bk, tokens
 from .constants import GIT_BIN
 from .repo import Git, git_dirs
 
@@ -94,7 +94,7 @@ def token() -> str:
     """This machine's GitLab token as brain-kit reads it; '' without one, without brain-kit, or when others can read
     the file (brain-kit refuses it)."""
     try:
-        return str(bk.m("rest").read_token() or "")
+        return str(tokens.read(bk.m("rest")) or "")
     except Exception:  # noqa: BLE001 - brain-kit not loaded, or a token file others can read
         return ""
 

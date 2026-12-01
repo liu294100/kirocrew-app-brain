@@ -9,11 +9,21 @@ import subprocess
 from typing import Any
 
 WINDOWS = os.name == "nt"
+_WINDOWS_SHELL_META = frozenset("&|<>^`$%;()\r\n")
 
 
 def shell_join(args: list[str] | tuple[str, ...]) -> str:
-    """Quote a fixed argument vector for this platform's command shell."""
-    return subprocess.list2cmdline(list(args)) if WINDOWS else shlex.join(args)
+    """Render app-controlled arguments for an agent's shell command.
+
+    Windows' command interpreters disagree about quoting.  This function only accepts
+    values whose validation excludes every command metacharacter, then uses the normal
+    Windows argv quoting for paths with spaces.  Values copied from GitLab content must
+    never reach this function; callers pass them to the agent as prose instead.
+    """
+    values = [str(arg) for arg in args]
+    if WINDOWS and any(any(ch in value for ch in _WINDOWS_SHELL_META) for value in values):
+        raise ValueError("Windows shell command contains a metacharacter")
+    return subprocess.list2cmdline(values) if WINDOWS else shlex.join(values)
 
 
 def group_kwargs(hold: int | None = None) -> dict[str, Any]:

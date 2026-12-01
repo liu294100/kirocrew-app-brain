@@ -32,6 +32,15 @@ Lean timeline follow them when trace is missing), `decisions.USER` (the MR reade
 `merged_at.how`, and from `evaluate.collect`: `skipped`, `delivery.wrong_open`, `autonomy.runs[].correct`,
 `cost.note`, `funnel.unclassified`.
 
+## Windows compatibility requests
+
+### Windows ACL-aware `read_token`
+
+brain-kit currently treats POSIX mode bits as permission evidence. On Windows these bits are inert, so `read_token` should
+preserve its current signature (`env_name`, `file_env`, `default_file`) while checking the selected token file's ACL:
+allow the current user, SYSTEM, Administrators and owner rights; refuse any other allow ACE. The Brain app keeps this
+logic in its own token reader until brain-kit exposes it, and does not monkey-patch `brainkit.rest.read_token`.
+
 ## Still needed
 
 ### Must-have: the signer is the boundary and still copies these

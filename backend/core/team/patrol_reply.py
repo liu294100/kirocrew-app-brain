@@ -24,8 +24,8 @@ import importlib.util
 import json
 import os
 import re
-import subprocess
 import sys
+from pathlib import Path
 
 PKG = "_patrol_reply_brainkit"
 PROJECT_RE = re.compile(r"^(?:[1-9][0-9]*|[A-Za-z0-9_.][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_.][A-Za-z0-9_.-]*)+)$")
@@ -33,6 +33,11 @@ DISCUSSION_RE = re.compile(r"^[0-9a-f]{8,64}$")
 BRANCH_RE = re.compile(r"^(?!.*\.\.)[A-Za-z0-9_][A-Za-z0-9._/-]{0,199}$")
 MAX_TEXT = 20000
 MAX_TITLE = 255
+
+if os.name == "nt":
+    # KiroCrew and the helper commands exchange UTF-8 payloads even when the
+    # Windows console code page is GBK.
+    sys.stdin.reconfigure(encoding="utf-8", errors="replace")
 
 
 def brainkit_rest(kit_dir: str):
@@ -48,29 +53,18 @@ def brainkit_rest(kit_dir: str):
 
 
 def _read_token(rest, cfg):
-    env_name = cfg.get("token_env", "BRIDGE_GITLAB_TOKEN")
-    token = os.environ.get(env_name, "").strip()
-    if token or os.name != "nt":
-        return token or rest.read_token(env_name, default_file=cfg.get("token_file", rest.DEFAULT_TOKEN_FILE))
-    path = os.path.abspath(os.path.expanduser(cfg.get("token_file", rest.DEFAULT_TOKEN_FILE)))
-    script = r'''$me = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-$ok = $true
-(Get-Acl -LiteralPath $env:BRAIN_ACL_PATH).Access | ForEach-Object {
-  $sid = $_.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value
-  if ($_.AccessControlType -eq [System.Security.AccessControl.AccessControlType]::Allow -and
-      $sid -notin @($me, "S-1-5-18", "S-1-5-32-544", "S-1-3-0", "S-1-3-4")) { $ok = $false }
-}
-if ($ok) { exit 0 } else { exit 3 }
-'''
-    env = dict(os.environ)
-    env["BRAIN_ACL_PATH"] = path
-    check = subprocess.run(["powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script],
-                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                           timeout=20, env=env, check=False)
-    if check.returncode != 0:
-        raise rest.BrainError("%s is readable by other Windows users" % path)
-    with open(path, encoding="utf-8") as fh:
-        return fh.read().strip()
+    """Use the app's shared token reader without replacing brain-kit's API."""
+    root = str(Path(__file__).resolve().parents[3])
+    added = root not in sys.path
+    if added:
+        sys.path.insert(0, root)
+    try:
+        from backend.core import tokens
+        return tokens.read(rest, cfg.get("token_env", "BRIDGE_GITLAB_TOKEN"),
+                           default_file=cfg.get("token_file", rest.DEFAULT_TOKEN_FILE))
+    finally:
+        if added:
+            sys.path.remove(root)
 
 
 def main(argv=None, transport=None) -> int:

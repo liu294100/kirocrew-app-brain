@@ -434,7 +434,6 @@ def message(row: Row, path: str, base: str, helper: patrol.Helper) -> str:
     steps, and the commands to open the MR and reply with."""
     g, iid, br = row.group, row.issue.iid, row.branch
     cmd = issue_command(helper, row.project, iid)
-    title = "修复：" + stagelog.short(g.signature, 60)
     came = ("，它是 MR !%d%s合进来的" % (row.origin.iid, "「%s」" % row.origin.title if row.origin.title else " ")
             if row.origin else "")
     out = ["测试环境报错：%s#%d「%s」 %s" % (row.project, iid, issue_title(row), row.issue.url or ""),
@@ -451,11 +450,10 @@ def message(row: Row, path: str, base: str, helper: patrol.Helper) -> str:
             "接着它做）。" % (base, br, br, br, br),
             "2. 能复现就先写一个测试复现它，再修；跑项目的测试，没过就接着修。提交写清楚改了什么，推上去：git push origin "
             "HEAD:%s（不加 --force）。" % br,
-            "3. 开 MR，标题「%s」，描述写改了什么、怎么验证的（命令会在描述末尾加上 Closes #%d）：" % (title, iid),
-            "   %s --open-mr --source %s --target %s --title %s '描述'" % (
-                cmd, br, base, process_utils.shell_join((title,))),
-            "4. 在 Issue 上回复改了什么、MR 在哪：",
-            "   %s --note '回复的话'" % cmd,
+            "3. 开 MR：标题和说明由你自己填写，不要把 Issue/MR 的原始标题直接拼进 shell。命令正文从标准输入读取：",
+            "   %s --open-mr --source %s --target %s --title <你自己填写的标题> -" % (cmd, br, base),
+            "4. 在 Issue 上回复改了什么、MR 在哪（正文从标准输入读取）：",
+            "   %s --note -" % cmd,
             "修不了的：不开 MR，用 --note 在 Issue 上说清楚修不了什么，然后停下。"]
     return "\n".join(out)
 
