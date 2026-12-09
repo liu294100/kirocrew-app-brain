@@ -9,7 +9,7 @@ import threading
 import time
 from types import SimpleNamespace
 
-from appkit import mod
+from appkit import git_shim, mod
 from brainfix import brain, make_project, make_service, needs_brainkit, run, sh, start_in_worktree
 
 pytestmark = needs_brainkit
@@ -85,11 +85,8 @@ def test_entries_usage_lint_and_reflect(tmp_path, home):
 def logged_git(tmp_path, monkeypatch):
     """Every git the app and brain-kit start, logged: brain-kit's (git on PATH) and the app's (repo.GIT_BIN)."""
     log = tmp_path / "git-calls"
-    shim = tmp_path / "gitbin" / "git"
-    shim.parent.mkdir()
-    shim.write_text("#!/bin/sh\necho \"$*\" >> '%s'\nexec '%s' \"$@\"\n" % (log, mod("repo").GIT_BIN), encoding="utf-8")
-    shim.chmod(0o755)
-    monkeypatch.setenv("PATH", "%s:%s" % (shim.parent, os.environ["PATH"]))
+    shim = git_shim(tmp_path / "gitbin" / "git", log, mod("repo").GIT_BIN)
+    monkeypatch.setenv("PATH", "%s%s%s" % (shim.parent, os.pathsep, os.environ["PATH"]))
     monkeypatch.setattr(mod("repo"), "GIT_BIN", str(shim))
     return lambda: len(log.read_text().splitlines()) if log.exists() else 0
 
@@ -209,12 +206,11 @@ def test_an_empty_brain_is_kept_only_when_main_has_no_brain_files(tmp_path, home
     sh("git", "-C", repo, "commit", "-qm", "brain entry")
     svc = make_service(tmp_path, [repo])
     flag, log = tmp_path / "fail-next-ls-tree", tmp_path / "brainkit-git-calls"
-    shim = tmp_path / "gitbin" / "git"                  # brain-kit's git (on PATH), not the app's
-    shim.parent.mkdir()
-    shim.write_text('#!/bin/sh\necho "$*" >> "%s"\nif [ -f "%s" ] && [ "$3" = ls-tree ]; then rm -f "%s"; exit 128; fi\n'
-                    'exec \'%s\' "$@"\n' % (log, flag, flag, mod("repo").GIT_BIN), encoding="utf-8")
-    shim.chmod(0o755)
-    monkeypatch.setenv("PATH", "%s:%s" % (shim.parent, os.environ["PATH"]))
+    shim = git_shim(tmp_path / "gitbin" / "git", log, mod("repo").GIT_BIN,   # brain-kit's git (on PATH), not the app's
+                    fail_sh='if [ -f "%s" ] && [ "$3" = ls-tree ]; then rm -f "%s"; exit 128; fi' % (flag, flag),
+                    fail_py="if os.path.isfile(%r) and args[2:3] == ['ls-tree']:\n    os.remove(%r)\n    sys.exit(128)"
+                    % (str(flag), str(flag)))
+    monkeypatch.setenv("PATH", "%s%s%s" % (shim.parent, os.pathsep, os.environ["PATH"]))
     count = lambda v: next(f for f in v["files"] if f["key"] == "TECH")["count"]  # noqa: E731
     calls = lambda: len(log.read_text().splitlines())  # noqa: E731
 
@@ -248,12 +244,12 @@ def test_a_brain_that_cannot_be_read_lists_no_runs_and_reads_none(tmp_path, home
     wt = start_in_worktree(repo, home / "workplace" / "brain-app" / "pay" / "refund", "refund", "退款")
     svc = make_service(tmp_path, [repo])
     log = tmp_path / "brainkit-git-calls"
-    shim = tmp_path / "gitbin" / "git"                  # brain-kit's git: main is not a commit in the repo
-    shim.parent.mkdir()
-    shim.write_text('#!/bin/sh\necho "$*" >> "%s"\nif [ "$2" = "%s" ] && [ "$3" = rev-parse ]; then exit 128; fi\n'
-                    'exec \'%s\' "$@"\n' % (log, repo, mod("repo").GIT_BIN), encoding="utf-8")
-    shim.chmod(0o755)
-    monkeypatch.setenv("PATH", "%s:%s" % (shim.parent, os.environ["PATH"]))
+    shim = git_shim(tmp_path / "gitbin" / "git", log, mod("repo").GIT_BIN,   # brain-kit's git: main is not a commit
+                    fail_sh='if [ "$2" = "%s" ] && [ "$3" = rev-parse ]; then exit 128; fi' % repo,
+                    fail_py="same = lambda p: os.path.normcase(os.path.normpath(p))\n"
+                            "if len(args) > 2 and same(args[1]) == same(%r) and args[2] == 'rev-parse':\n"
+                            "    sys.exit(128)" % str(repo))
+    monkeypatch.setenv("PATH", "%s%s%s" % (shim.parent, os.pathsep, os.environ["PATH"]))
 
     async def go():
         await svc.start()

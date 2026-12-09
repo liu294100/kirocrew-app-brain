@@ -56,6 +56,12 @@ QUESTION_ID = r"[DQ]-[1-9][0-9]*"
 REPO_ID_RE = _re.compile(r"^(r[1-9][0-9]{0,2}|runner)$")
 
 
+def windows_store_alias(path: str) -> bool:
+    """A Microsoft Store app execution alias (…\\WindowsApps\\python.exe): a stub that opens the Store or fails, though
+    os.access(X_OK) is true for it as for every file on Windows."""
+    return "\\windowsapps\\" in _os.path.normcase(str(path)) + "\\"
+
+
 def _binary(env: str, preferred: tuple, name: str) -> str:
     """An executable: ``$env``, else the first of *preferred* that exists, else *name* on PATH or the usual places."""
     if _os.environ.get(env):
@@ -65,7 +71,8 @@ def _binary(env: str, preferred: tuple, name: str) -> str:
             return path
     extra = [] if _os.name == "nt" else ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"]
     path = _os.pathsep.join([_os.environ.get("PATH", ""), *extra])
-    return _shutil.which(name, path=path) or name
+    found = _shutil.which(name, path=path)
+    return found if found and not (_os.name == "nt" and windows_store_alias(found)) else name
 
 
 _WIN_GIT = tuple(
@@ -77,8 +84,30 @@ _WIN_GIT = tuple(
 GIT_BIN = _binary("BRAIN_APP_GIT", _WIN_GIT + ("/opt/homebrew/bin/git", "/usr/local/bin/git",
                                     "/Library/Developer/CommandLineTools/usr/bin/git",
                                     "/Applications/Xcode.app/Contents/Developer/usr/bin/git"), "git")
+def _py_launcher() -> str:
+    """The interpreter ``py -3`` (python.org's launcher) starts, or ""."""
+    py = _shutil.which("py")
+    if not py or windows_store_alias(py):
+        return ""
+    import subprocess as _subprocess
+    try:
+        p = _subprocess.run([py, "-3", "-c", "import sys; print(sys.executable)"], capture_output=True, text=True,
+                            timeout=15, stdin=_subprocess.DEVNULL, check=False)
+    except (OSError, _subprocess.SubprocessError):
+        return ""
+    got = (p.stdout or "").strip()
+    return got if p.returncode == 0 and _os.path.isfile(got) and not windows_store_alias(got) else ""
+
+
+def _windows_python() -> tuple:
+    """Windows candidates for PYTHON_BIN, best first: ``py -3``'s interpreter, ``python`` on PATH, the Python running
+    this app; never a Store alias."""
+    found = (_py_launcher(), _shutil.which("python") or "", _sys.executable)
+    return tuple(p for p in found if p and _os.path.isfile(p) and not windows_store_alias(p))
+
+
 # Python for brain-kit's CLI: the person's Python on Windows; system python3 on macOS/Linux. brain-kit is stdlib-only.
-_WIN_PYTHON = (_shutil.which("python") or "", _sys.executable) if _os.name == "nt" else ()
+_WIN_PYTHON = _windows_python() if _os.name == "nt" else ()
 PYTHON_BIN = _binary("BRAIN_APP_PYTHON", _WIN_PYTHON + ("/usr/bin/python3", "/opt/homebrew/bin/python3",
                                                         "/usr/local/bin/python3"),
                      "python" if _os.name == "nt" else "python3")

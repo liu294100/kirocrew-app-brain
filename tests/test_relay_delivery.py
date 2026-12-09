@@ -11,6 +11,7 @@ until it is over, a deploy's merge base once; a project GitLab does not answer k
 
 import hashlib
 import json
+import os
 import subprocess
 import time
 
@@ -56,8 +57,8 @@ def unowned_claim(repo, key, title):
     path = repo.parent / ("claim-%s.json" % key)
     path.write_text(json.dumps(doc, ensure_ascii=False, sort_keys=True, indent=2) + "\n", encoding="utf-8")
     blob = sh("git", "-C", repo, "hash-object", "-w", path).stdout.strip()
-    tree = subprocess.run(["git", "-C", str(repo), "mktree"], input="100644 blob %s\tclaim.json\n" % blob, text=True,
-                          capture_output=True, check=True).stdout.strip()
+    tree = subprocess.run(["git", "-C", str(repo), "mktree"], input=("100644 blob %s\tclaim.json\n" % blob).encode(),
+                          capture_output=True, check=True).stdout.decode().strip()     # bytes: no \r\n on Windows
     c = sh("git", "-C", repo, "commit-tree", tree, "-m", "file %s by alice (unclaimed)" % key).stdout.strip()
     sh("git", "-C", repo, "push", "-q", "origin", "%s:refs/heads/claim/%s" % (c, key))
 
@@ -76,6 +77,13 @@ def shared(tmp_path_factory):
         mp.setenv("HOME", str(home))
         for k in ("BRAIN_USER", "GITLAB_TOKEN", "BRAIN_GITLAB_TOKEN_FILE", "BRAIN_INTAKE_DIR", "BRAINKIT_HOME"):
             mp.delenv(k, raising=False)
+        # Git for Windows' system config has core.autocrlf=true: the requirements.md written here (\r\n on Windows) is
+        # committed with \n, so the sha256 `lean request` took of the file on disk is not the committed one and the
+        # request reads as stale. These repos keep what is written, as on macOS and Linux (git's -c, every git here).
+        n = int(os.environ.get("GIT_CONFIG_COUNT") or 0)
+        mp.setenv("GIT_CONFIG_KEY_%d" % n, "core.autocrlf")
+        mp.setenv("GIT_CONFIG_VALUE_%d" % n, "false")
+        mp.setenv("GIT_CONFIG_COUNT", str(n + 1))
         assert bk.load(str(BRAINKIT))["ok"]
         try:
             yield made(tmp_path, home)
@@ -166,12 +174,14 @@ def scratch(world):
 
 
 def orphan(bare, branch, files, msg="x"):
-    """A branch of its own in GitLab's bare repo holding *files* (path -> text), as brain-kit's claims are."""
+    """A branch of its own in GitLab's bare repo holding *files* (path -> text), as brain-kit's claims are. Stdin goes
+    as UTF-8 bytes: text mode writes \\r\\n on Windows, and mktree would name each file with a trailing \\r."""
     lines = "".join("100644 blob %s\t%s\n" % (subprocess.run(["git", "-C", str(bare), "hash-object", "-w", "--stdin"],
-                                                              input=text, text=True, capture_output=True, check=True)
-                                               .stdout.strip(), name) for name, text in files.items())
-    tree = subprocess.run(["git", "-C", str(bare), "mktree"], input=lines, text=True, capture_output=True,
-                          check=True).stdout.strip()
+                                                              input=text.encode("utf-8"), capture_output=True,
+                                                              check=True).stdout.decode().strip(), name)
+                    for name, text in files.items())
+    tree = subprocess.run(["git", "-C", str(bare), "mktree"], input=lines.encode("utf-8"), capture_output=True,
+                          check=True).stdout.decode().strip()
     c = sh("git", "-C", bare, "commit-tree", tree, "-m", msg).stdout.strip()
     sh("git", "-C", bare, "update-ref", "refs/heads/" + branch, c)
     return c

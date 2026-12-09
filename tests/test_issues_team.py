@@ -8,6 +8,7 @@ closes the MR and leaves the claim to its owner.
 """
 
 import json
+import shutil
 import subprocess
 
 import pytest
@@ -18,7 +19,7 @@ from http_fakes import AppRoute, FakeWeb, call
 from issuefix import BASE, BODY, CHECKS, IID, P, TITLE, make_issue_world, set_checks
 from test_contract import diff_keys, fixture
 
-pytestmark = [needs_brainkit, pytest.mark.skipif(subprocess.run(["which", "ssh-keygen"], capture_output=True).returncode,
+pytestmark = [needs_brainkit, pytest.mark.skipif(shutil.which("ssh-keygen") is None,
                                                  reason="ssh-keygen not found")]
 BRANCH = "ai/alice/PAY-1-issue-3"
 

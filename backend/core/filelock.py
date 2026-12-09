@@ -17,6 +17,11 @@ except ImportError:
     _msvcrt = None
 
 
+class LockTimeout(TimeoutError):
+    """Another process held a lock longer than the caller waits. Its message is for the person, in plain Chinese: a
+    route answers it with 409 (httpkit.Kit.guarded), not a 500."""
+
+
 def prepare(fh: BinaryIO) -> None:
     """Ensure the lock file has one byte for Windows byte-range locking."""
     if _msvcrt is None:

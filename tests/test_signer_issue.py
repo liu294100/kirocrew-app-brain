@@ -9,6 +9,7 @@ signed once all of them hold.
 
 import itertools
 import json
+import shutil
 import subprocess
 from datetime import timedelta
 
@@ -19,7 +20,7 @@ from brainfix import needs_brainkit
 from issuefix import BODY, IID, P, commit_as_runner, make_issue_world, other_signer, scratch
 from teamfix import signer_ask
 
-pytestmark = [needs_brainkit, pytest.mark.skipif(subprocess.run(["which", "ssh-keygen"], capture_output=True).returncode,
+pytestmark = [needs_brainkit, pytest.mark.skipif(shutil.which("ssh-keygen") is None,
                                                  reason="ssh-keygen not found")]
 BRANCH = "ai/alice/PAY-1-issue-3"
 

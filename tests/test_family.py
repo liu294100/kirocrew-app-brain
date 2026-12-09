@@ -81,9 +81,13 @@ def approve(wt: Path, kind: str) -> None:
 
 
 def write(base: Path, rel: str, text: str) -> None:
+    """With LF line ends on every system, as the session's file tool writes them. Python's text mode writes CRLF on
+    Windows, and with core.autocrlf (Git for Windows' default) git stores LF: brain split hashes the committed blob
+    while Lean recorded the hash of the CRLF file, and refuses the split as stale (brain-kit's ci.lean_hashes allows
+    for this; split.approved_units does not)."""
     p = base / rel
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(text, encoding="utf-8")
+    p.write_bytes(text.encode("utf-8"))
 
 
 def inception(wt: Path, key: str = "PAY-1", design: bool = True) -> str:

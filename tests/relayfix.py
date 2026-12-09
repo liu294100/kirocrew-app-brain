@@ -69,13 +69,14 @@ class RepoGitLab:
 
     def put_status(self, path: str, text: str, branch: str = "brain/status") -> str:
         """snapshot.json on *path*'s *branch* as a team server left it (a commit of its own on top of what is there, the
-        first one with no parent)."""
+        first one with no parent). Stdin goes as UTF-8 bytes: text mode writes \\r\\n on Windows, and mktree would name
+        the file "snapshot.json\\r"."""
         bare = self.repos[path]["bare"]
         head = git(bare, "rev-parse", "-q", "--verify", "refs/heads/" + branch, check=False).stdout.strip()
-        blob = subprocess.run(["git", "-C", bare, "hash-object", "-w", "--stdin"], input=text, text=True,
-                              capture_output=True, check=True).stdout.strip()
-        tree = subprocess.run(["git", "-C", bare, "mktree"], input="100644 blob %s\tsnapshot.json\n" % blob, text=True,
-                              capture_output=True, check=True).stdout.strip()
+        blob = subprocess.run(["git", "-C", bare, "hash-object", "-w", "--stdin"], input=text.encode("utf-8"),
+                              capture_output=True, check=True).stdout.decode().strip()
+        tree = subprocess.run(["git", "-C", bare, "mktree"], input=("100644 blob %s\tsnapshot.json\n" % blob).encode(),
+                              capture_output=True, check=True).stdout.decode().strip()
         env = dict(os.environ, GIT_AUTHOR_NAME="brain-bridge", GIT_AUTHOR_EMAIL="b@example.com",
                    GIT_COMMITTER_NAME="brain-bridge", GIT_COMMITTER_EMAIL="b@example.com")
         c = subprocess.run(["git", "-C", bare, "commit-tree", tree, *(["-p", head] if head else []), "-m", "团队状态"],
@@ -253,7 +254,8 @@ class RepoGitLab:
                     run("update-index", "--remove", a["file_path"], check=True)
                     continue
                 text = a["content"] if a.get("encoding") != "base64" else base64.b64decode(a["content"]).decode()
-                blob = run("hash-object", "-w", "--stdin", input=text, check=True).stdout.strip()
+                blob = subprocess.run(["git", "-C", bare, "hash-object", "-w", "--stdin"], input=text.encode("utf-8"),
+                                      capture_output=True, env=env, check=True).stdout.decode().strip()  # no \r\n
                 run("update-index", "--add", "--cacheinfo", "100644,%s,%s" % (blob, a["file_path"]), check=True)
             tree = run("write-tree", check=True).stdout.strip()
             c = run("commit-tree", tree, *(["-p", parent] if parent else []), "-m", data["commit_message"],

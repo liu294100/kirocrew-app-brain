@@ -4,7 +4,10 @@ week by how they went. Pure: evaluate's data is made here in its own shape (brai
 
 import time
 
+import pytest
+
 from appkit import mod
+from brainfix import needs_brainkit
 
 D = mod("deliveries")
 
@@ -143,6 +146,7 @@ def test_a_persons_funnel_adds_up_who_settled_their_own_runs_decisions():
     assert (got["total"], got["unclassified"], got["source"]) == (3, [], "evaluate")
 
 
+@needs_brainkit
 def test_each_runs_decisions_are_counted_by_who_settled_them_as_brain_kits_funnel_counts_them():
     from appkit import BRAINKIT
     bk = mod("bk")

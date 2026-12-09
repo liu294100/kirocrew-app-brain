@@ -23,7 +23,7 @@ import threading
 import time
 from typing import Any
 
-from . import bk, problems
+from . import bk, problems, tokens
 from .intake import brain_cmd
 from .repo import GitFailed, Repo, files_stamp
 
@@ -372,6 +372,7 @@ def apply(repo: Repo, facts: dict[str, Any], push: bool) -> dict[str, Any]:
         args.append("--push")
     env = dict(os.environ)
     env.update({"GIT_TERMINAL_PROMPT": "0", "PYTHONIOENCODING": "utf-8"})
+    env = tokens.brain_env(env)
     try:
         p = subprocess.run(brain_cmd() + args, cwd=src_repo, capture_output=True, text=True, encoding="utf-8",
                            errors="replace", timeout=600, env=env)

@@ -46,7 +46,7 @@ from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
 from typing import Any, Callable, Mapping
 
-from .. import bk, process as process_utils, snapshot
+from .. import bk, snapshot
 from . import patrol, sources, stagelog
 from .stagelog import ErrorGroup
 
@@ -423,17 +423,11 @@ def stopped_text(row: Row) -> str:
         row.attempts, OUTCOME.get(row.outcome, row.outcome), after)
 
 
-def issue_command(helper: patrol.Helper, project: str, iid: int) -> str:
-    """The command a fix session replies on its Issue and opens its MR with (patrol_reply.py --issue)."""
-    return process_utils.shell_join((helper.python, "-I", helper.script, "--config", helper.config,
-                                     "--brainkit", helper.kit_dir, "--project", project, "--issue", str(iid)))
-
-
 def message(row: Row, path: str, base: str, helper: patrol.Helper) -> str:
     """What the fix session is told: the error with its Issue, the deployed commit and its MR, the workspace, the
     steps, and the commands to open the MR and reply with."""
     g, iid, br = row.group, row.issue.iid, row.branch
-    cmd = issue_command(helper, row.project, iid)
+    how, send = patrol.replying(helper.words(row.project, iid, "--issue"), path)
     came = ("，它是 MR !%d%s合进来的" % (row.origin.iid, "「%s」" % row.origin.title if row.origin.title else " ")
             if row.origin else "")
     out = ["测试环境报错：%s#%d「%s」 %s" % (row.project, iid, issue_title(row), row.issue.url or ""),
@@ -450,10 +444,11 @@ def message(row: Row, path: str, base: str, helper: patrol.Helper) -> str:
             "接着它做）。" % (base, br, br, br, br),
             "2. 能复现就先写一个测试复现它，再修；跑项目的测试，没过就接着修。提交写清楚改了什么，推上去：git push origin "
             "HEAD:%s（不加 --force）。" % br,
-            "3. 开 MR：标题和说明由你自己填写，不要把 Issue/MR 的原始标题直接拼进 shell。命令正文从标准输入读取：",
-            "   %s --open-mr --source %s --target %s --title <你自己填写的标题> -" % (cmd, br, base),
-            "4. 在 Issue 上回复改了什么、MR 在哪（正文从标准输入读取）：",
-            "   %s --note -" % cmd,
+            "3. 开 MR：%s，第一行是标题（你自己写，不要照抄 Issue 的标题），后面是说明；命令行上不要加别的参数：" % (
+                "标题和说明都从标准输入读取" if os.name != "nt" else how),
+            "   %s" % send("--open-mr --source %s --target %s" % (br, base)),
+            "4. 在 Issue 上回复改了什么、MR 在哪（%s）：" % how.replace("命令的", ""),
+            "   %s" % send("--note"),
             "修不了的：不开 MR，用 --note 在 Issue 上说清楚修不了什么，然后停下。"]
     return "\n".join(out)
 

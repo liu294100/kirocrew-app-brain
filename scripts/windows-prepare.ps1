@@ -9,7 +9,13 @@ param(
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
 $Root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
-$BrainKitCommit = "432fe84d464c08350a6ae6c186b2d670d3d99254"
+$releaseScript = Join-Path $Root "scripts\release.sh"
+$releaseSource = Get-Content $releaseScript -Raw
+$releasePin = [regex]::Match($releaseSource, 'BRAINKIT_COMMIT="\$\{BRAINKIT_COMMIT:-([0-9a-f]{40})\}"')
+if (-not $releasePin.Success) { throw "Cannot read BRAINKIT_COMMIT from $releaseScript." }
+$BrainKitCommit = if ($env:BRAINKIT_COMMIT) { $env:BRAINKIT_COMMIT } else { $releasePin.Groups[1].Value }
+$neededVersion = [regex]::Match((Get-Content (Join-Path $Root "backend\core\bk.py") -Raw), 'VERSION_NEEDED = "([0-9a-f]+)"')
+if (-not $neededVersion.Success) { throw "Cannot read bk.VERSION_NEEDED." }
 
 function Require-Command([string]$Name) {
     $cmd = Get-Command $Name -ErrorAction SilentlyContinue
@@ -50,6 +56,11 @@ if (-not $lean -or -not (Test-Path (Join-Path $lean "install.sh"))) {
 }
 
 $brainCommit = Resolve-GitCommit $brainKit.Path $BrainKitCommit "brain-kit"
+$needed = $neededVersion.Groups[1].Value
+& $git -C $brainKit.Path merge-base --is-ancestor $needed $brainCommit
+if ($LASTEXITCODE -ne 0) {
+    throw "brain-kit $brainCommit is not $needed or newer, which this app needs (bk.VERSION_NEEDED)."
+}
 $leanCommit = (& $git -C $brainKit.Path rev-parse "$brainCommit`:vendor/aidlc-lean").Trim()
 if ($LASTEXITCODE -ne 0 -or -not $leanCommit) { throw "brain-kit $brainCommit does not pin AI-DLC Lean." }
 $leanCommit = Resolve-GitCommit $lean.Path $leanCommit "AI-DLC Lean"
@@ -106,7 +117,12 @@ if (-not (Test-Path $dist)) { throw "$dist is missing. Build the UI without -Ski
 & $python -m py_compile `
     (Join-Path $Root "backend\core\filelock.py") `
     (Join-Path $Root "backend\core\secure.py") `
+    (Join-Path $Root "backend\core\win32.py") `
     (Join-Path $Root "backend\core\process.py") `
+    (Join-Path $Root "backend\core\brain_win.py") `
+    (Join-Path $Root "backend\core\leaninstall.py") `
+    (Join-Path $Root "backend\core\crewcheck.py") `
+    (Join-Path $Root "backend\core\tokens.py") `
     (Join-Path $Root "backend\core\constants.py") `
     (Join-Path $Root "backend\core\picker.py") `
     (Join-Path $Root "backend\core\importer.py") `

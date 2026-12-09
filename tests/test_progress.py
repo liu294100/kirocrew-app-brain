@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import shlex
 import threading
 import time
 from dataclasses import replace
@@ -329,7 +330,8 @@ def test_auto_push_off_a_repo_done_only_here_or_an_unknown_name_never_pushes(tmp
     sync = {r["name"]: r["sync"] for r in st["repos"]}
     assert sync["tools"]["auto_push"] is None and sync["tools"]["push_why"] == "", "no push setting for it"
     assert sync["pay"]["auto_push"] is True and sync["pay"]["push_why"] == progress.NO_NAME
-    assert sync["pay"]["push_cmd"] == "git -C %s config brain.user 你的GitLab用户名" % pay.resolve()
+    # quoted as a POSIX shell quotes it (shlex): a Windows path is put in single quotes, which PowerShell takes too
+    assert sync["pay"]["push_cmd"] == "git -C %s config brain.user 你的GitLab用户名" % shlex.quote(str(pay.resolve()))
 
 
 @needs_brainkit

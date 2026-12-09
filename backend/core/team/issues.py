@@ -732,7 +732,7 @@ def make_start_commit(path: str, kit: Mapping[str, Any], row: IssueRow, branch: 
     state = lean.state_path(path, intent)
     with open(state, encoding="utf-8") as fh:
         text = start_notes(fh.read(), row.key, row.iid)
-    with open(state, "w", encoding="utf-8") as fh:
+    with open(state, "w", encoding="utf-8", newline="\n") as fh:     # LF as on POSIX, not CRLF on Windows
         fh.write(text)
     rec = runrec.new(row.key, row.labeler, branch, intent, brain_commit, bk.info().get("version") or "", [],
                      common.iso(common.utcnow()), True, tracker="none")
@@ -742,7 +742,7 @@ def make_start_commit(path: str, kit: Mapping[str, Any], row: IssueRow, branch: 
         raise bk.brain_error()("run.json would not be valid: %s" % "; ".join(probs))
     common.write_json(os.path.join(path, rec_path), rec)
     md = os.path.join(kit["runs_dir"], row.key, intents.INTENT_MD)
-    with open(os.path.join(path, md), "w", encoding="utf-8") as fh:
+    with open(os.path.join(path, md), "w", encoding="utf-8", newline="\n") as fh:    # the signer compares bytes
         fh.write(intents.render_md(doc))
     common.git(path, "add", "--", rec_path, md, os.path.join(lean.DOCS, intent))
     if os.path.isdir(os.path.join(path, lean.DOCS, "audit")):

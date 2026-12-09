@@ -12,6 +12,7 @@ from __future__ import annotations
 import inspect
 import re
 import time
+from datetime import date, timedelta
 from typing import Any, Mapping
 
 from . import bk, deploys_view, fastrow, flowview, lean_view, mrinfo
@@ -1140,8 +1141,8 @@ def cto_part(data: dict[str, Any]) -> dict[str, Any]:
 
 
 def _week(t: float) -> str:
-    d = time.gmtime(t - ((time.gmtime(t).tm_wday) * 86400))
-    return "%04d-%02d-%02d" % (d.tm_year, d.tm_mon, d.tm_mday)
+    d = date(1970, 1, 1) + timedelta(seconds=t)
+    return (d - timedelta(days=d.weekday())).isoformat()
 
 
 def branch_words(refs: list[tuple[str, str | None]]) -> str | None:

@@ -134,7 +134,7 @@ def test_a_refused_start_names_its_dependencies():
     assert branch == "ai/alice/PAY-1-big"
     assert [(d["key"], d["unit"], d["state"], d["owner"], d["text"]) for d in deps] == [
         ("PAY-2", "api", "in_progress", "bob", "PAY-2（api，bob 在做）"), ("PAY-3", "web", "claimed", "carol", "PAY-3（web，carol 认领了）")]
-    assert family.worktree_for("/w/brain-app", "pay", "PAY-3", "web").endswith("/w/brain-app/pay/pay-3-web")
+    assert family.worktree_for("/w/brain-app", "pay", "PAY-3", "web").replace("\\", "/").endswith("/w/brain-app/pay/pay-3-web")
 
 
 def test_todo_lists_a_small_one_you_can_start_and_a_big_one_ready_to_release():

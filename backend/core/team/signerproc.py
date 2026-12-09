@@ -92,6 +92,8 @@ def inputs(signer_json: Path, app_dir: Path | None = None) -> list[Path]:
     out = [signer_json] + [Path(os.path.expanduser(p)) for p in named if isinstance(p, str) and p]
     if app_dir is not None:
         out.append(Path(app_dir) / SCRIPT)
+        if os.name == "nt":       # the signer loads it there (brain_signer._windows_brainkit)
+            out.append(Path(app_dir) / "backend" / "core" / "bkwin.py")
         kit = doc.get("brainkit")
         if isinstance(kit, str) and kit:
             out += sorted((Path(os.path.expanduser(kit)) / "brainkit").rglob("*.py"))
@@ -104,23 +106,39 @@ def running(signer_json: Path) -> int | None:
     if type(pid) is not int or pid <= 0:
         return None
     child = _children.get(pid)
+    if os.name != "nt":
+        if child is not None and child.poll() is not None:
+            _children.pop(pid, None)
+            return None
+        try:
+            p = subprocess.run(["ps", "-ww", "-o", "stat=,command=", "-p", str(pid)], capture_output=True, text=True,
+                               timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        parts = p.stdout.strip().split(None, 1)
+        if p.returncode != 0 or len(parts) != 2 or parts[0].startswith("Z"):
+            return None
+        cmd = parts[1]
+        return pid if str(SCRIPT) in cmd and "--config %s loop" % signer_json in cmd else None
+    # Windows: CreateProcess's command line quotes a path with spaces, and the file system ignores case
     if child is not None:
         if child.poll() is not None:
             _children.pop(pid, None)
             return None
         return pid
-    cmd = process_utils.command_line(pid)
+    shown = process_utils.command_line(pid).replace("\\", "/").lower()
     want_script = str(SCRIPT).replace("\\", "/").lower()
-    shown = cmd.replace("\\", "/").lower()
-    return pid if want_script in shown and str(signer_json).replace("\\", "/").lower() in shown and " loop" in shown else None
+    want_config = str(signer_json).replace("\\", "/").lower()
+    return pid if want_script in shown and want_config in shown and shown.rstrip().endswith(" loop") else None
 
 
-def _environment(signer_json: Path) -> dict[str, str]:
-    """Signer environment; on Windows pass the ACL-protected token through its named variable."""
+def _environment(signer_json: Path) -> dict[str, str] | None:
+    """Signer environment on Windows: UTF-8 output and the ACL-protected token through its named variable. None on
+    POSIX: the signer inherits the app's environment, as it always did."""
+    if os.name != "nt":
+        return None
     env = dict(os.environ)
     env["PYTHONIOENCODING"] = "utf-8"
-    if os.name != "nt":
-        return env
     try:
         doc = json.loads(signer_json.read_text(encoding="utf-8"))
         gitlab = doc.get("gitlab") if isinstance(doc.get("gitlab"), dict) else {}
@@ -148,10 +166,11 @@ def ensure(signer_json: Path, app_dir: Path, python: str) -> tuple[int, bool]:
         if not (Path(app_dir) / SCRIPT).is_file():
             raise SignerFailed("这个 app 里没有签名服务：找不到 %s" % (Path(app_dir) / SCRIPT))
         env = _environment(signer_json)
+        decode = {"encoding": "utf-8", "errors": "replace"} if env is not None else {}
         try:
             check = subprocess.run(command(signer_json, app_dir, python, "once"), capture_output=True, text=True,
-                                   encoding="utf-8", errors="replace", timeout=CHECK_S, stdin=subprocess.DEVNULL,
-                                   cwd=str(signer_json.parent), env=env)
+                                   timeout=CHECK_S, stdin=subprocess.DEVNULL, cwd=str(signer_json.parent), env=env,
+                                   **decode)
         except subprocess.TimeoutExpired:
             raise SignerFailed("签名服务试跑一轮，%d 秒没跑完" % CHECK_S) from None
         except OSError as exc:
@@ -178,7 +197,26 @@ def stop(signer_json: Path, wait_s: float = 5.0) -> bool:
 
 def _stop(signer_json: Path, wait_s: float = 5.0) -> bool:
     pid = running(signer_json)
-    if pid:
+    if pid and os.name != "nt":
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            try:
+                os.kill(pid, sig)
+            except OSError:
+                break
+            end = time.monotonic() + wait_s
+            while time.monotonic() < end and running(signer_json) == pid:
+                time.sleep(0.05)
+            if running(signer_json) != pid:
+                break
+        child = _children.pop(pid, None)
+        if child is not None:
+            try:
+                child.wait(timeout=wait_s)
+            except subprocess.TimeoutExpired:
+                pass
+    elif pid:
+        # Windows: CTRL_BREAK_EVENT to the signer's group, then its whole tree (win32.kill_tree); one an app before a
+        # restart started (no Popen here) at once
         child = _children.pop(pid, None)
         if child is not None:
             process_utils.interrupt_group(child)
@@ -190,19 +228,8 @@ def _stop(signer_json: Path, wait_s: float = 5.0) -> bool:
                     child.wait(timeout=wait_s)
                 except subprocess.TimeoutExpired:
                     pass
-        elif os.name == "nt":
-            process_utils.terminate_pid(pid)
         else:
-            for sig in (signal.SIGTERM, signal.SIGKILL):
-                try:
-                    os.killpg(pid, sig)
-                except OSError:
-                    break
-                end = time.monotonic() + wait_s
-                while time.monotonic() < end and running(signer_json) == pid:
-                    time.sleep(0.05)
-                if running(signer_json) != pid:
-                    break
+            process_utils.terminate_pid(pid)
     try:
         (signer_json.parent / PID_FILE).unlink()
     except OSError:

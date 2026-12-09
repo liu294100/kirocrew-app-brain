@@ -177,7 +177,7 @@ def test_the_file_reader_reads_on_from_its_cursor_leaves_a_partial_line_and_star
     path.write_text("old 1\nold 2\n")
     log = sl.FileLog(str(path))
     first = log.read(None)                        # the first read starts at the end: what came before is not ours
-    assert first.lines == () and first.cursors[0]["at"] == len("old 1\nold 2\n")
+    assert first.lines == () and first.cursors[0]["at"] == path.stat().st_size
     with open(path, "a") as fh:
         fh.write("new 1\nnew 2\nhalf")
     got = log.read(first.cursors[-1])
@@ -195,7 +195,7 @@ def test_the_file_reader_reads_on_from_its_cursor_leaves_a_partial_line_and_star
     path.write_text("fresh 1\n")
     assert log.read(cur).lines == ("fresh 1",)
     small = sl.FileLog(str(path), limit=8)
-    path.write_text("aaa\nbbb\nccc\n")
+    path.write_bytes(b"aaa\nbbb\nccc\n")
     start = {"file": small.read(None).cursors[0]["file"], "at": 0}
     part = small.read(start)
     assert part.lines == ("aaa", "bbb") and small.read(part.cursors[-1]).lines == ("ccc",)

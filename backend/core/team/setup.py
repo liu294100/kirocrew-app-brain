@@ -50,6 +50,7 @@ import json
 import os
 import re
 import secrets
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -60,7 +61,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
-from .. import bk, filelock, kitmr, secure, snapshot
+from .. import bk, filelock, kitmr, process, secure, snapshot
 from ..constants import APP_ROOT, GIT_BIN, MERGE_LABEL, PYTHON_BIN, accepted_label
 from . import issues as issues_mod
 from . import left as left_mod
@@ -476,9 +477,9 @@ class Lock:
 
 
 def busy(root: Path) -> bool:
-    """Whether another setup run holds *root* now."""
+    """Whether another setup run holds *root* now. Only looks: no lock file means no run (none is made here)."""
     try:
-        fh = open(root / ".setup.lock", "a+b")
+        fh = open(root / ".setup.lock", "r+b")
     except OSError:
         return False
     try:
@@ -498,7 +499,10 @@ def write_file(path: Path, text: str, mode: int = 0o600) -> bool:
     """*text* into *path*, atomically and with *mode*, unless it holds exactly that already. -> whether it was written."""
     try:
         if path.read_text(encoding="utf-8") == text:
-            secure.make_private(path) if mode & 0o077 == 0 else os.chmod(path, mode)
+            if os.name != "nt" or mode & 0o077:
+                os.chmod(path, mode)
+            elif not secure.is_private(path):    # Windows: icacls only when the ACL is not this user's alone already
+                secure.make_private(path)
             return False
     except (OSError, ValueError):
         pass
@@ -1570,9 +1574,24 @@ def runnerd_doc(ctx: Ctx) -> dict[str, Any]:
            "allowed_signers": str(ps.allowed), "clone_url": clone, "kit_dir": str(ps.kit_dir),
            "agent_spec": str(ps.agent_spec), "git_name": push["git_name"], "git_email": push["git_email"]}
     if os.name == "nt":
-        extra = [os.path.dirname(GIT_BIN), os.path.dirname(shutil.which("ssh-keygen") or "")]
-        doc["hook_path"] = os.pathsep.join(x for x in extra + [os.environ.get("PATH", "")] if x)
+        doc["hook_path"] = windows_hook_path()
     return doc
+
+
+def windows_hook_path() -> str:
+    """runnerd.json hook_path on Windows: the PATH Lean's hook takes git and ssh-keygen from in runner mode, only their
+    install folders (as /usr/bin:/bin on POSIX), never this process's PATH, whose folders a session could write a fake
+    git or ssh-keygen to. Git for Windows' own ssh-keygen (usr\\bin, OpenSSH 9) comes before the one Windows ships
+    (System32\\OpenSSH, older than 8.0 on some Windows 10 builds, which has no ``-Y sign``/``-Y verify``)."""
+    git_dir = os.path.dirname(GIT_BIN) if os.path.isabs(GIT_BIN) else ""
+    git_root = os.path.dirname(git_dir) if os.path.basename(git_dir).lower() in ("cmd", "bin") else ""
+    system = os.environ.get("SystemRoot") or r"C:\Windows"
+    keygens = ([os.path.join(git_root, "usr", "bin")] if git_root else []) + [os.path.join(system, "System32", "OpenSSH")]
+    ssh_dir = next((d for d in keygens if os.path.isfile(os.path.join(d, "ssh-keygen.exe"))), "")
+    if not git_dir or not ssh_dir:
+        raise StepFailed("找不到 Git for Windows 或 ssh-keygen 的安装目录：运行机上 Lean 的拦截要用它们",
+                         "git: %s; ssh-keygen: 看过 %s" % (GIT_BIN, "、".join(keygens)))
+    return os.pathsep.join(dict.fromkeys([git_dir, ssh_dir]))
 
 
 def signer_doc(ctx: Ctx, salt: str) -> dict[str, Any]:
@@ -1594,10 +1613,47 @@ def signer_doc(ctx: Ctx, salt: str) -> dict[str, Any]:
 
 # ---- 11 the brain-run agent ------------------------------------------------------------------------------------- #
 
+def windows_hook_command(command: str) -> str:
+    """One hook command brain-kit wrote (``shlex.quote``d words) as a cmd.exe command line, every ``\\`` in its words
+    as ``/``. brain-kit checks the spec itself (cli.runner_hook_problems: in ``brain-runnerd setup``, before each
+    workspace and on the 运行机 page) by ``shlex.split``, which drops the backslashes of an unquoted word
+    (``C:\\x\\python.exe`` reads as ``C:xpython.exe``, no absolute path), and by finding ``.kiro/brain/lean-hook.py`` in
+    the command, which a Windows path to the adapter never holds. cmd.exe and Python take ``/`` in a path as they take
+    ``\\``. The same rewrite is in _RUNNERD_WINDOWS (brain-runnerd's own process)."""
+    return process.cmd_join([word.replace("\\", "/") for word in shlex.split(command)])
+
+
+# brain-runnerd setup on Windows: brain-kit's own bin/brain-runnerd, with runner_spec's hook commands rewritten as
+# windows_hook_command does, so the spec brain-kit writes is the one KiroCrew runs, its own check passes on it, and a
+# rerun finds it up to date. argv: the app's backend/core/process.py (loaded by its file: -I imports nothing of the
+# app by name), bin/brain-runnerd, then brain-runnerd's arguments.
+_RUNNERD_WINDOWS = r"""
+import importlib.util, os, runpy, shlex, sys
+spec = importlib.util.spec_from_file_location("_brain_app_process", sys.argv[1])
+proc = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(proc)
+script = sys.argv[2]
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(script))))
+from brainkit.bridge import runnerd
+made = runnerd.runner_spec
+def runner_spec(kit, config_path, python):
+    out = made(kit, config_path, python)
+    for rows in out["hooks"].values():
+        for row in rows:
+            row["command"] = proc.cmd_join([w.replace("\\", "/") for w in shlex.split(row["command"])])
+    return out
+runnerd.runner_spec = runner_spec
+sys.argv = [script] + sys.argv[3:]
+runpy.run_path(script, run_name="__main__")
+"""
+
+
 def step_agent(ctx: Ctx) -> StepResult:
     """The runner's agent, written by brain-kit itself: `brain-runnerd --config runnerd.json setup`."""
     ps = ctx.paths
     cmd = [ps.python, "-I", str(ps.kit_dir / "bin" / "brain-runnerd"), "--config", str(ps.runnerd_json), "setup"]
+    if os.name == "nt":     # brain-kit writes POSIX hook commands: written for cmd.exe as it writes them
+        cmd[2:3] = ["-c", _RUNNERD_WINDOWS, str(APP_ROOT / "backend" / "core" / "process.py"), cmd[2]]
     try:
         p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120,
                            stdin=subprocess.DEVNULL, cwd=str(ps.root))

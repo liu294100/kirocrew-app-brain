@@ -21,7 +21,7 @@ import os
 import time
 from typing import Any, Callable
 
-from . import bk
+from . import bk, tokens
 from .constants import GIT_BIN
 from .importer import (GIT_TIMEOUT_S, KIT, LINKS_REFUSED, ImportFail, Records, bytecode, choices, default_branch,
                        git_failure, last_lines, origin_of, quiet_env, run_quiet, status_map, symlinks_on_targets, tail,
@@ -118,7 +118,7 @@ def install(top: str, kit: dict[str, str] | None, records: Records, step: Callab
     step("install", "running")
     args = ["install", top] if upgrade else ["install", top, "--prefix", kit["req_prefix"]] + (
         ["--team", kit["team"]] if kit["team"] else [])
-    p = run_quiet(brain_cmd() + args, top, INSTALL_TIMEOUT_S, brain_env())
+    p = run_quiet(brain_cmd() + args, top, INSTALL_TIMEOUT_S, tokens.brain_env(brain_env()))
     res["output"] = tail(p)
     if p.returncode != 0 or not os.path.isfile(os.path.join(top, KIT)) or (upgrade and _kit_of(top) is None):
         undone = take_back(top, before, targets)
@@ -149,7 +149,7 @@ def install(top: str, kit: dict[str, str] | None, records: Records, step: Callab
         step("kit", "ok", kit_line(kit))
 
     step("doctor", "running")
-    p = run_quiet(brain_cmd() + ["doctor", "--offline"], top, DOCTOR_TIMEOUT_S, brain_env())
+    p = run_quiet(brain_cmd() + ["doctor", "--offline"], top, DOCTOR_TIMEOUT_S, tokens.brain_env(brain_env()))
     rows = doctor_rows(p.stdout)
     res["doctor"] = {"ran": True, "rows": rows, "output": tail(p, 8000)}
     fails = sum(1 for r in rows if r["level"] == "FAIL")

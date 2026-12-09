@@ -3,6 +3,7 @@ session, its runs' sessions when the team runner is here too), and say what they
 reported none, a session too long, the runner's sessions on another machine) instead of a smaller number shown whole."""
 
 import json
+import shutil
 import subprocess
 
 import pytest
@@ -148,7 +149,7 @@ def test_what_a_transcript_cost_and_what_it_leaves_out():
 
 
 @needs_brainkit
-@pytest.mark.skipif(subprocess.run(["which", "ssh-keygen"], capture_output=True).returncode, reason="ssh-keygen not found")
+@pytest.mark.skipif(shutil.which("ssh-keygen") is None, reason="ssh-keygen not found")
 def test_on_the_team_runner_a_requirement_counts_its_run_and_the_sessions_before_the_hand_over_when_they_are_here(
         world, tmp_path):
     """Team mode, the runner here: the runner's row stands for the requirement. Its credits are its run's session and

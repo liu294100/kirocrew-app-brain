@@ -866,7 +866,7 @@ def test_what_an_older_app_wrote_is_read_in_words(tmp_path):
     (tmp_path / "r1-DEMO-1.jsonl").write_text("\n".join(json.dumps(x, ensure_ascii=False) for x in (
         {"at": "2026-11-09T00:29:34Z", "kind": "app", "label": "开了 brain-dev 会话", "detail": "brain-r1-demo-1-1-4115，信任这个会话"},
         {"at": "2026-11-09T00:51:05Z", "kind": "app", "label": "brain reflect --apply：成功", "detail": "brain/DEMO-1-reflect-1"},
-        {"at": "2026-11-09T00:52:05Z", "kind": "app", "label": "brain reflect --apply --push：失败", "detail": None})) + "\n")
+        {"at": "2026-11-09T00:52:05Z", "kind": "app", "label": "brain reflect --apply --push：失败", "detail": None})) + "\n", encoding="utf-8")
     st.append("r1-DEMO-1", "app", "开了审查会话", None)
     assert [(e["label"], e["detail"]) for e in st.events("r1-DEMO-1")] == [
         ("开了本机会话", "工具调用不用逐个批准"), ("回写 Brain：成功", "brain/DEMO-1-reflect-1"), ("回写 Brain 并推送：失败", None),

@@ -2,11 +2,13 @@
 reads it: how far it got (state), one plain line, what to do next, the MR, its warnings as rows, and its own words with
 credentials hidden. The lines are brain-kit's own, copied from cli.py."""
 
+import os
+
 import pytest
 
 from appkit import BRAINKIT, mod
 
-handover, problems = mod("handover"), mod("problems")
+handover, problems, process = mod("handover"), mod("problems"), mod("process")
 
 BASE, PROJECT = "https://gitlab.example.com", "grp/repo"
 MR5 = BASE + "/grp/repo/-/merge_requests/5"
@@ -366,7 +368,9 @@ def test_a_push_stopped_at_the_time_limit_leaves_the_button_for_the_next_click(t
         alice_token(home)
         sh("git", "-C", wt, "remote", "set-url", "--push", "origin", "ssh://git@127.0.0.1/x.git")
         monkeypatch.setenv("GIT_SSH_COMMAND", "sh -c 'sleep 30' --")
-        monkeypatch.setattr(handover, "run", functools.partial(handover.run, timeout=5))
+        # long enough for brain handoff to commit before the push hangs: Windows starts each git and Python process
+        # far slower, more so under a parallel test run; the push still sleeps past it
+        monkeypatch.setattr(handover, "run", functools.partial(handover.run, timeout=15 if os.name == "nt" else 5))
         (r,), detail = handoff(make_service(tmp_path, [repo]), 1)
     finally:
         srv.stop()
@@ -413,6 +417,7 @@ def test_a_hand_over_still_running_when_the_app_restarted_is_not_started_again(t
     assert subjects(wt).count(HANDOFF) == 1
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX descriptor inheritance only")
 def test_the_hand_over_lock_outlives_an_app_killed_while_brain_handoff_runs(tmp_path):
     import signal
     import subprocess
@@ -431,7 +436,7 @@ with handover.guard(%r) as held:
     app = subprocess.Popen([sys.executable, "-I", "-c", child])
     time.sleep(1.5)
     assert app.poll() is None, "the app runs brain handoff"
-    app.send_signal(signal.SIGKILL)
+    app.kill()
     app.wait()
     with pytest.raises(handover.Busy):
         with handover.guard(lock):
@@ -468,18 +473,19 @@ with handover.guard(%r) as held:
             break
         time.sleep(0.1)
     time.sleep(0.5)
-    app.send_signal(signal.SIGKILL)
+    app.kill()
     app.wait()
     pid = __import__("json").loads(handover.holder_of(lock).read_text())["pid"]
     assert handover.stop_stale(lock) is None, "younger than TIMEOUT_S: left running"
-    with pytest.raises(handover.Busy):
-        with handover.guard(lock):
-            pass
+    if os.name != "nt":
+        with pytest.raises(handover.Busy):
+            with handover.guard(lock):
+                pass
     monkeypatch.setattr(handover, "TIMEOUT_S", 0.5)
     assert handover.stop_stale(lock) == 1
     with handover.guard(lock) as held:
-        assert held is not None
-    assert subprocess.run(["ps", "-p", str(pid)], capture_output=True).returncode != 0, "brain handoff is gone"
+        assert held is None if os.name == "nt" else held is not None
+    assert not process.start_identity(pid), "brain handoff is gone"
 
 
 def test_a_lock_note_that_names_another_process_stops_nothing(tmp_path, monkeypatch):

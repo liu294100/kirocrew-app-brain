@@ -83,6 +83,7 @@ NOT_SHOWN = ("Lean 的账本和照账本写的 aidlc-state.md、audit.md 不在�
              "到运行过程的「事件」里看它记下的事")
 NOT_RECORDED = "Lean 没有为这一步记下这个文件的这一版：从运行过程里点开文件"
 NO_WORKTREE = "这台机器上没有这个需求的工作区：这一版只能等提交以后看"
+NO_SAFE_WORKTREE = "Windows 目前不能安全地读取未提交工作区里的文件：这一版只能等提交以后看"
 CHANGED = "这一版还没提交，工作区里的文件也和 Lean 记下的不一样了：到会话里看"
 SYMLINK = "这是一个符号链接（或者路径里有符号链接），这里不读它指向的东西：到会话里看"
 SUBMODULE = "这是一个子模块，这里不显示：到它自己的仓库里看"
@@ -146,6 +147,28 @@ class GitReader:
                 self._digests.clear()
             self._digests[k] = hashlib.sha256(raw).hexdigest() if raw is not None else None
         return self._digests[k]
+
+    def holds(self, sha: str, rel: str, h: Optional[str]) -> bool:
+        """*rel* at *sha* is the version Lean hashed as *h* (one of forms)."""
+        return bool(h) and h in self.forms(sha, rel)
+
+    def forms(self, sha: str, rel: str) -> List[str]:
+        """The sha256s Lean may have recorded for *rel* at *sha*: its blob's. Lean hashes the file in the worktree, git
+        keeps the blob: on Windows they differ in line ends alone when the file there has CRLF and core.autocrlf (Git
+        for Windows' default) stores it with LF, so the blob's LF and CRLF forms count there too (brain-kit's
+        ci.lean_hashes). Empty: no such file."""
+        h = self.digest(sha, rel)
+        if h is None or os.name != "nt":
+            return [h] if h else []
+        k = (self.git.repo, sha, rel + "\0eol")
+        if k not in self._digests:
+            raw = self.blob(sha, rel)
+            if len(self._digests) > 4096:
+                self._digests.clear()
+            lf = raw.replace(b"\r\n", b"\n") if raw is not None else None
+            self._digests[k] = None if lf is None else "%s %s" % (
+                hashlib.sha256(lf).hexdigest(), hashlib.sha256(lf.replace(b"\n", b"\r\n")).hexdigest())
+        return list(dict.fromkeys([h] + (self._digests[k] or "").split()))
 
     def parents(self, shas: Sequence[str]) -> Dict[str, Optional[str]]:
         """Each commit's first parent (None: a root commit, or not in the repo)."""
@@ -284,7 +307,7 @@ def _version(fold: Fold, path: str, h: Optional[str], r: stages.Round) -> Option
         return mine[-1] if mine else None
     tries = list(dict.fromkeys(_touched(fold, path)[:MAX_TRIES] + list(r.commits[-1:]) +
                                [str(c["sha"]) for c in fold.commits[-1:]]))
-    return next((s for s in tries if rd.digest(s, path) == h), None)
+    return next((s for s in tries if rd.holds(s, path, h)), None)
 
 
 def _paths(fold: Fold, sha: str) -> List[str]:
@@ -453,7 +476,7 @@ def _evidence(fold: Fold, n: stages.Node, r: stages.Round, sets: Optional[str]) 
             if p.startswith(sets) and K.set_output_of(p)]
     got: List[Tuple[str, str, Dict[str, Any]]] = []
     for c in r.end.checks:
-        hit = next(((s, p) for s, p in outs if rd.digest(s, p) == c.output_sha256), None) \
+        hit = next(((s, p) for s, p in outs if rd.holds(s, p, c.output_sha256)), None) \
             if c.output_sha256 and K.is_proof_check(c.cmd) else None
         if hit is None:
             continue
@@ -539,6 +562,8 @@ def _is_link(name: str, dir_fd: int) -> bool:
 def pinned_file(worktree: str, rel: str, sha256: str) -> bytes:
     """*rel* in the worktree, only if every part of the path is a real folder or file (each opened with O_NOFOLLOW
     under the worktree's real path), the file is regular and at most 4 MB, and its bytes hash to *sha256*."""
+    if os.name == "nt":
+        raise AppError(NO_SAFE_WORKTREE, "worktree_unsupported", 501)
     nofollow, cloexec = getattr(os, "O_NOFOLLOW", 0), getattr(os, "O_CLOEXEC", 0)
     parts = rel.split("/")
     try:

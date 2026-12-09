@@ -29,6 +29,13 @@ DESIGN = "aidlc-docs/%s/inception/application-design/application-design.md" % IN
 REQS = "aidlc-docs/%s/inception/requirements/requirements.md" % INTENT
 
 
+def symlink_or_skip(source, target):
+    try:
+        os.symlink(str(source), str(target))
+    except OSError:
+        pytest.skip("symbolic link creation is unavailable on this Windows account")
+
+
 def h(text):
     return hashlib.sha256(text.encode()).hexdigest()
 
@@ -176,7 +183,7 @@ def test_a_commit_outside_the_requirement_is_404_never_read(pay9):
 def test_a_symlink_in_a_commit_is_refused_not_followed(tmp_path):
     repo = git_repo(tmp_path / "pay")
     (tmp_path / "secret.txt").write_text("top secret\n", encoding="utf-8")
-    os.symlink(str(tmp_path / "secret.txt"), str(repo / "notes.md"))
+    symlink_or_skip(tmp_path / "secret.txt", repo / "notes.md")
     sh("git", "-C", repo, "add", "notes.md")
     sh("git", "-C", repo, "commit", "-qm", "a link")
     sha = sh("git", "-C", repo, "rev-parse", "HEAD").stdout.strip()
@@ -240,6 +247,9 @@ def waiting(tmp_path):
 def test_a_document_waiting_for_approval_is_read_from_the_worktree_only_pinned_to_leans_sha256(waiting):
     f = outputs.node_output(waiting.fold, outputs.node_query("requirements", None))["files"][0]
     assert (f["path"], f["ref"], f["pin"]) == (REQS, "worktree", h(waiting.text))
+    if os.name == "nt":
+        refused(lambda: view(waiting.fold, ref="worktree", pin=f["pin"], path=REQS), 501, "worktree_unsupported")
+        return
     got = view(waiting.fold, ref="worktree", pin=f["pin"], path=REQS)
     assert got["pinned"] is True and got["asked"] == {"kind": "REQUIREMENTS", "sha8": h(waiting.text)[:8]}
     assert "AC-1 退款成功以后发短信" in got["text"] and "carol@example.com" not in json.dumps(got, ensure_ascii=False)
@@ -247,6 +257,9 @@ def test_a_document_waiting_for_approval_is_read_from_the_worktree_only_pinned_t
 
 def test_a_pinned_read_is_refused_when_the_bytes_changed(waiting):
     (waiting.repo / REQS).write_text(waiting.text + "- AC-2 又加了一条\n", encoding="utf-8")
+    if os.name == "nt":
+        refused(lambda: view(waiting.fold, ref="worktree", pin=h(waiting.text), path=REQS), 501, "worktree_unsupported")
+        return
     msg = refused(lambda: view(waiting.fold, ref="worktree", pin=h(waiting.text), path=REQS), 409, "changed")
     assert "到会话里看" in msg
 
@@ -255,7 +268,7 @@ def test_a_pinned_read_is_refused_through_a_symlinked_folder(waiting, tmp_path):
     folder = waiting.repo / "aidlc-docs" / INTENT / "inception"
     elsewhere = tmp_path / "elsewhere"
     folder.rename(elsewhere)
-    os.symlink(str(elsewhere), str(folder))
+    symlink_or_skip(elsewhere, folder)
     assert (waiting.repo / REQS).read_text(encoding="utf-8") == waiting.text   # the same bytes, through the link
     refused(lambda: view(waiting.fold, ref="worktree", pin=h(waiting.text), path=REQS), 403, "symlink")
 
@@ -263,7 +276,7 @@ def test_a_pinned_read_is_refused_through_a_symlinked_folder(waiting, tmp_path):
 def test_a_pinned_read_is_refused_when_the_file_itself_is_a_symlink(waiting, tmp_path):
     real = tmp_path / "real.md"
     (waiting.repo / REQS).rename(real)
-    os.symlink(str(real), str(waiting.repo / REQS))
+    symlink_or_skip(real, waiting.repo / REQS)
     refused(lambda: view(waiting.fold, ref="worktree", pin=h(waiting.text), path=REQS), 403, "symlink")
 
 
@@ -298,14 +311,22 @@ def test_the_service_reads_the_boards_own_fold_for_the_drawer(tmp_path, home):
         try:
             listed = await svc.outputs("r1", "PAY-1", outputs.node_query("requirements", None))
             f = listed["files"][0]
-            got = await svc.outputs_file("r1", "PAY-1", outputs.file_query({"ref": f["ref"], "pin": f["pin"], "path": f["path"]}))
-            return listed, got
+            q = outputs.file_query({"ref": f["ref"], "pin": f["pin"], "path": f["path"]})
+            if os.name == "nt":     # no O_NOFOLLOW / dir_fd there: a file not committed yet is not read (pinned_file)
+                with pytest.raises(mod("httpkit").AppError) as e:
+                    await svc.outputs_file("r1", "PAY-1", q)
+                return listed, e.value
+            return listed, await svc.outputs_file("r1", "PAY-1", q)
         finally:
             await svc.stop()
 
     listed, got = run(go())
     path = "aidlc-docs/%s/inception/requirements/requirements.md" % intent
     assert (listed["files"][0]["path"], listed["files"][0]["ref"]) == (path, "worktree")
+    if os.name == "nt":
+        assert (got.status, got.code) == (501, "worktree_unsupported") and str(got) == outputs.NO_SAFE_WORKTREE
+        assert "dave@example.com" not in json.dumps(listed, ensure_ascii=False)
+        return
     assert got["pinned"] and got["asked"]["kind"] == "REQUIREMENTS" and "AC-1 退款" in got["text"]
     assert "dave@example.com" not in json.dumps([listed, got], ensure_ascii=False)
 

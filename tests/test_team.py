@@ -14,6 +14,7 @@ import logging
 import os
 import re
 import sqlite3
+import shutil
 import subprocess
 import threading
 import time
@@ -26,7 +27,7 @@ from appkit import mod, sh
 from brainfix import FakeGateway, make_service, needs_brainkit, run
 from teamfix import BRANCH, PARK, commit_push, push_park, spool_request, world  # noqa: F401  (world: the fixture)
 
-pytestmark = [needs_brainkit, pytest.mark.skipif(subprocess.run(["which", "ssh-keygen"], capture_output=True).returncode,
+pytestmark = [needs_brainkit, pytest.mark.skipif(shutil.which("ssh-keygen") is None,
                                                  reason="ssh-keygen not found")]
 
 
@@ -456,7 +457,9 @@ def test_a_runner_requirement_read_while_a_save_stops_team_mode_answers_with_wha
             await svc.stop()
 
     got, team = run(go())
-    assert team is None and got["row"]["key"] == "PAY-1" and got["where_label"].startswith("运行机工作区 /"), got["row"]
+    # the workspace's absolute path: "/" on POSIX, the drive ("C:\") on Windows
+    root = "/" if os.name != "nt" else os.path.splitdrive(str(tmp_path))[0] + "\\"
+    assert team is None and got["row"]["key"] == "PAY-1" and got["where_label"].startswith("运行机工作区 " + root), got["row"]
 
 
 def test_the_runner_page_says_a_session_stopped_on_its_run_until_the_next_push(world, tmp_path):
@@ -1164,6 +1167,11 @@ def test_team_mode_refuses_a_signer_this_user_can_answer_for(world, tmp_path):
             await svc.stop()
 
     st = run(go())["team"]
+    if os.name == "nt":   # native Windows has the same-user signer only: refused before the answer folders are read
+        assert st["ok"] is False and st["error_raw"].startswith("Windows 原生运行机只支持")
+        assert st["error"] == "这台原生运行机只能让签名服务和应用用同一个系统用户"
+        assert "「本机试用：签名器和 app 用同一个系统用户」" in st["error_todo"]
+        return
     assert st["ok"] is False and "signed/、refused/" in st["error_raw"] and st["same_user"] is True
     assert st["error"] == "签名服务的答复这个 app 也能写：签名服务就拦不住它了"
     assert "「本机试用：签名器和 app 用同一个系统用户」" in st["error_todo"]
@@ -1180,6 +1188,10 @@ def test_team_mode_refuses_config_the_agents_user_can_change(world, tmp_path):
             await svc.stop()
 
     st = run(go())
+    if os.name == "nt":   # native Windows has the same-user signer only: refused before the config owners are looked at
+        assert st["team"]["ok"] is False and st["team"]["error"] == "这台原生运行机只能让签名服务和应用用同一个系统用户"
+        assert "brainbridge" not in st["team"]["error_todo"]
+        return
     assert st["team"]["ok"] is False and st["team"]["error"] == "运行机的配置文件这个 app 也能改"
     assert "bridge.json" in st["team"]["error_raw"] and "allowed_signers" in st["team"]["error_raw"]
     assert "brainbridge" not in st["team"]["error_todo"] and "只读" in st["team"]["error_todo"]
@@ -1228,15 +1240,24 @@ def test_the_page_lists_the_spool_without_blocking_on_odd_files(world, tmp_path)
     bh = mod("team.bridgehost")
     req = world["sspool"] / "requests"
     req.mkdir(parents=True)
-    os.mkfifo(req / "answer-RUN-PAY-1-1-0123456789ab.json")
-    os.symlink("/dev/zero", req / "answer-RUN-PAY-1-1-0123456789ac.json")
+
+    def odd(make, *args):
+        """Windows has no FIFOs, and a symlink needs a privilege a normal user lacks: there that file is left out."""
+        try:
+            make(*args)
+        except (AttributeError, OSError):
+            if os.name != "nt":
+                raise
+
+    odd(lambda p: os.mkfifo(p), req / "answer-RUN-PAY-1-1-0123456789ab.json")
+    odd(os.symlink, "/dev/zero", req / "answer-RUN-PAY-1-1-0123456789ac.json")
     (req / "handoff-RUN-PAY-1-1-0123456789ad.json").write_text(json.dumps(
         {"schema": 1, "req_id": "handoff-RUN-PAY-1-1-0123456789ad", "kind": "handoff", "created": "2026-11-09T01:00:00Z",
          "voucher": {"run_id": "RUN-PAY-1-1"}}))
     (world["sspool"] / "refused").mkdir()
     (world["sspool"] / "refused" / "answer-RUN-PAY-1-1-0123456789ae.json").write_text(json.dumps(
         {"req_id": "answer-RUN-PAY-1-1-0123456789ae", "reasons": ["D-1 作废"]}))
-    os.symlink("/nowhere", world["sspool"] / "refused" / "answer-RUN-PAY-1-1-0123456789af.json")
+    odd(os.symlink, "/nowhere", world["sspool"] / "refused" / "answer-RUN-PAY-1-1-0123456789af.json")
     got = bh.spool_view(str(world["sspool"]))
     assert [p["req_id"] for p in got["pending"] if p["kind"]] == ["handoff-RUN-PAY-1-1-0123456789ad"]
     assert got["refused"] == [{"req_id": "answer-RUN-PAY-1-1-0123456789ae", "kind": "answer", "reasons": ["D-1 作废"]}]

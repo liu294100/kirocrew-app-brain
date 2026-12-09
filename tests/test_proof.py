@@ -9,6 +9,7 @@ The sets are written by the kit's own render_set (proof.py shots drives Chrome a
 import base64
 import hashlib
 import json
+import os
 import shlex
 import struct
 import subprocess
@@ -400,7 +401,8 @@ def test_the_board_and_the_drawer_show_what_a_real_verify_sealed_and_an_older_br
     plan = wt / "aidlc-docs" / intent / "construction" / "app" / "proof-plan.md"
     plan.parent.mkdir(parents=True, exist_ok=True)
     plan.write_text(PLAN, encoding="utf-8")
-    py = shlex.quote(sys.executable)
+    # Lean runs a check through the shell: cmd.exe on Windows, which takes double quotes, not a POSIX shell's single
+    py = mod("process").cmd_join([sys.executable]) if os.name == "nt" else shlex.quote(sys.executable)
     lj = wt / "aidlc-docs" / "lean.json"
     cfg = json.loads(lj.read_text(encoding="utf-8"))
     cfg["checks"] = ["%s .kiro/brain/proof.py run tests -- %s -c \"print('2 passed')\"" % (py, py),

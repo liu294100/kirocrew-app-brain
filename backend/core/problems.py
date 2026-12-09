@@ -477,6 +477,16 @@ def agent_lacks(missing: list[tuple[str, str]]) -> dict[str, Any]:
               raw="缺的 hook：%s" % "、".join(t for t, _ in missing))
 
 
+def agent_python(broken: list[tuple[str, str]], python: str) -> dict[str, Any]:
+    """Windows: Lean's hooks in the crew agent's spec start with a Python this machine does not run (brain-kit writes
+    python3, which python.org's installer does not make, and which is often the Microsoft Store's alias). KiroCrew
+    lets a tool call through when a spec hook cannot start, so the gates would not hold."""
+    return mk("FAIL", "%s 的设置里 Lean 的拦截在这台 Windows 上起不来：%s" % (LOCAL_AGENT, trigger_names(broken)),
+              "点「%s」：把这几个拦截改成用 %s 运行，别的都不动" % (FIX_BUTTON["agent"], python), "agent",
+              raw="KiroCrew 在 Windows 上用 cmd.exe 运行 hook；hook 起不来时它放行工具调用。要用这台机器上真有的 Python 的"
+                  "绝对路径（不是 python3，也不是 WindowsApps 里的别名）：%s" % "、".join(t for t, _ in broken))
+
+
 def agent_ok(others: int) -> dict[str, Any]:
     return mk("OK", AGENT_OK + ("（另有 %d 个别的工具加的拦截，留着不动）" % others if others else ""))
 
@@ -802,6 +812,11 @@ TEAM_START_RULES: list[tuple[re.Pattern, str, str]] = [(re.compile(rx, re.S), t,
     (r"^\[Errno 13\]|^Permission denied", "这个 app 读不了配置文件", "让这个 app 的系统用户能读那个文件（只读就够）"),
     (r"^(?:Expecting|Extra data|Unterminated|Invalid control)", "配置文件不是合法的 JSON", "按细节里的原话改好那个文件"),
     (r"^brain-kit 没装载", "brain-kit 没装载", "在设置里写对 brain-kit 的位置"),
+    (r"^Windows 原生运行机只支持", "这台原生运行机只能让签名服务和应用用同一个系统用户",
+     "在设置里勾上「%s」；要让签名服务用另一个系统用户，改在支持该模式的运行机上运行" % SAME_USER_BOX),
+    # Windows: the reply command patrol_reply hands a session is a cmd.exe line, which some characters cannot be in
+    (r"^MR 巡检和测试环境报错给会话的回复命令写不出来", "会话回 MR 用的命令写不出来：有个路径里的字符放不进命令行",
+     "把这台机器的解释器、这个 app 和桥的配置文件放到只有字母、数字和常见符号的路径下，再启动团队运行机"),
     (r"^签名服务起不来", "签名服务起不来：交接和回答都等着签名",
      "在设置里「一键建运行机」点「再跑一次」；还不行，把「细节」里的原话发给管运行机的人"),
 )]

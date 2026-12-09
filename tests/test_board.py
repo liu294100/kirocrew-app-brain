@@ -695,8 +695,8 @@ def test_each_commit_on_the_conveyor_carries_the_files_it_changed(tmp_path):
     (tmp_path / "add.py").write_text("n\n")
     subprocess.run(g + ["add", "-A"], check=True)
     subprocess.run(g + ["commit", "-qm", "two: 改"], check=True)
-    shas = subprocess.run(g + ["rev-list", "HEAD"], capture_output=True, text=True, check=True).stdout.split()
-    log = subprocess.run(g + list(board.GIT_LOG) + shas, capture_output=True, text=True, check=True).stdout
+    shas = subprocess.run(g + ["rev-list", "HEAD"], capture_output=True, text=True, encoding="utf-8", errors="replace", check=True).stdout.split()
+    log = subprocess.run(g + list(board.GIT_LOG) + shas, capture_output=True, text=True, encoding="utf-8", errors="replace", check=True).stdout
     assert board.subjects_from_log(log) == {shas[0]: "two: 改", shas[1]: "one"}
     got = board.changes_from_log(log)
     assert sorted(got[shas[0]], key=lambda c: c["path"]) == [

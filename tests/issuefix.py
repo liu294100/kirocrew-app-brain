@@ -15,7 +15,7 @@ import re
 import subprocess
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from appkit import mod, sh
+from appkit import PASS_CHECK, mod, sh
 from brainfix import make_project
 from teamfix import keypair, load_signer
 
@@ -30,7 +30,7 @@ USERS = {"alice": 11, "bob": 12, "rita": 13, "carol": 14}
 LEVELS = {"alice": 30, "bob": 30, "rita": 20, "carol": 40}      # Developer, Developer, Reporter, Maintainer
 RUNNER = {"GIT_AUTHOR_NAME": "brain-bot", "GIT_AUTHOR_EMAIL": "brain-bot@noreply.invalid",
           "GIT_COMMITTER_NAME": "brain-bot", "GIT_COMMITTER_EMAIL": "brain-bot@noreply.invalid"}
-CHECKS = ["python3 -c pass"]        # lean.json's checks: Lean's template has none, and then lean verify cannot pass
+CHECKS = [PASS_CHECK]        # lean.json's checks: Lean's template has none, and then lean verify cannot pass
 
 
 def set_checks(repo, checks, msg):

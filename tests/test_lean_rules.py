@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from appkit import BRAINKIT, mod
+from appkit import BRAINKIT, PASS_CHECK, mod
 from brainfix import lean, make_project, needs_brainkit
 
 pytestmark = needs_brainkit
@@ -23,7 +23,7 @@ def bk():
     None,                                                       # Lean's template: "checks": []
     json.dumps({"version": 1}),                                 # no checks key: Lean's DEFAULT_CONFIG has []
     json.dumps({"version": 1, "checks": None}),
-    json.dumps({"version": 1, "checks": ["python3 -c pass"]}),
+    json.dumps({"version": 1, "checks": [PASS_CHECK]}),
     json.dumps({"version": 1, "checks": ["python3 -c 'import sys; sys.exit(3)'"]}),     # fails, but it can pass
     "{not json",
 ])

@@ -8,13 +8,15 @@ import asyncio
 import json
 import os
 import secrets
+import shlex
+import sys
 from pathlib import Path
 from urllib.parse import parse_qsl, unquote, urlsplit
 
 import pytest
 
 import appkit
-from appkit import commit_file, git_repo, mod, sh
+from appkit import commit_file, dir_link, git_repo, mod, sh, symlinks_ok
 from brainfix import make_project, make_service, needs_brainkit, run
 from http_fakes import AppRoute, FakeWeb, call
 
@@ -183,7 +185,7 @@ def test_inspect_says_what_is_wrong_with_a_path_or_a_folder(tmp_path, home):
     repo = make_project(tmp_path)
     (tmp_path / "plain").mkdir()
     (tmp_path / "a-file").write_text("x")
-    os.symlink(str(repo), str(tmp_path / "link-to-pay"))
+    dir_link(repo, tmp_path / "link-to-pay")
     sh("git", "clone", "-q", "--bare", repo, tmp_path / "bare.git")
     svc = make_service(tmp_path, [])
 
@@ -239,9 +241,10 @@ def test_clone_failures_are_said_in_plain_chinese(tmp_path, home, monkeypatch):
 
     def ssh_says(text, sleep=0):
         p = tmp_path / ("ssh-%s" % secrets.token_hex(3))
-        p.write_text("#!/bin/sh\n%scat >&2 <<'EOF'\n%s\nEOF\nexit 255\n" % ("sleep %d\n" % sleep if sleep else "", text))
+        script = "#!/bin/sh\n%scat >&2 <<'EOF'\n%s\nEOF\nexit 255\n" % ("sleep %d\n" % sleep if sleep else "", text)
+        p.write_bytes(script.encode("utf-8"))      # LF: text mode writes CRLF on Windows, and sh reads "exit 255\r"
         p.chmod(0o755)
-        monkeypatch.setenv("GIT_SSH_COMMAND", str(p))
+        monkeypatch.setenv("GIT_SSH_COMMAND", p.as_posix())   # Git for Windows runs it with its sh: no backslashes
 
     async def clone(url, name=""):
         job = (await svc.import_clone({"url": url, "parent": str(home / "workplace"), "name": name}))["job"]
@@ -285,9 +288,15 @@ def test_clone_failures_are_said_in_plain_chinese(tmp_path, home, monkeypatch):
 def test_git_over_the_network_never_prompts(home):
     env = importer.quiet_env()
     assert env["GIT_TERMINAL_PROMPT"] == "0" and env["SSH_ASKPASS_REQUIRE"] == "never" and env["GCM_INTERACTIVE"] == "never"
-    assert os.path.basename(env["GIT_ASKPASS"]) == "false" and os.path.basename(env["SSH_ASKPASS"]) == "false"
+    no = "askpass.cmd" if os.name == "nt" else "false"      # Windows has no false: the app's own that answers nothing
+    assert os.path.basename(env["GIT_ASKPASS"]) == no and os.path.basename(env["SSH_ASKPASS"]) == no
     assert "BatchMode=yes" in env.get("GIT_SSH_COMMAND", "BatchMode=yes")
-    p = importer.run_quiet(["/bin/sh", "-c", "sleep 30 & sleep 30"], "/", 1)
+    if os.name == "nt":      # a child that starts one of its own, as sh's `sleep 30 &`
+        cmd = [sys.executable, "-c", "import subprocess, sys, time; subprocess.Popen([sys.executable, '-c', "
+               "'import time; time.sleep(30)']); time.sleep(30)"]
+    else:
+        cmd = ["/bin/sh", "-c", "sleep 30 & sleep 30"]
+    p = importer.run_quiet(cmd, "/", 1)
     assert p.returncode == 124 and "停掉了" in p.stderr
 
 
@@ -374,12 +383,16 @@ def test_install_goes_on_a_new_branch_in_its_own_worktree_and_never_touches_the_
 def test_install_refuses_what_it_should_and_leaves_nothing_behind(tmp_path, home):
     repo = make_project(tmp_path)
     plain, _ = plain_repo(tmp_path, "shop")
-    linked, _ = plain_repo(tmp_path, "linked")
-    os.symlink("/etc", str(linked / ".kiro"))
-    sh("git", "-C", linked, "add", "-A")
-    sh("git", "-C", linked, "commit", "-qm", "a symlink where brain install writes")
-    sh("git", "-C", linked, "push", "-q", "origin", "main")
-    sh("git", "-C", linked, "fetch", "-q", "origin")
+    # a symlink committed where brain install writes: git checks one out on Windows only with the symlink privilege
+    links = symlinks_ok(tmp_path)
+    linked = None
+    if links:
+        linked, _ = plain_repo(tmp_path, "linked")
+        os.symlink("/etc", str(linked / ".kiro"))
+        sh("git", "-C", linked, "add", "-A")
+        sh("git", "-C", linked, "commit", "-qm", "a symlink where brain install writes")
+        sh("git", "-C", linked, "push", "-q", "origin", "main")
+        sh("git", "-C", linked, "fetch", "-q", "origin")
     svc = make_service(tmp_path, [])
 
     async def refused(body):
@@ -395,8 +408,9 @@ def test_install_refuses_what_it_should_and_leaves_nothing_behind(tmp_path, home
                "no_kit": await refused({"path": str(plain)})}
         out["installed"] = await install(svc, repo)
         out["no_default"] = await install(svc, plain, dict(KIT, default_branch="develop"))
-        out["symlink"] = await install(svc, linked)
-        out["inspect_linked"] = await svc.import_inspect({"path": str(linked)})
+        if links:
+            out["symlink"] = await install(svc, linked)
+            out["inspect_linked"] = await svc.import_inspect({"path": str(linked)})
         return out
 
     got = started(svc, go)
@@ -404,9 +418,11 @@ def test_install_refuses_what_it_should_and_leaves_nothing_behind(tmp_path, home
     assert got["branch"].code == "invalid_branch" and got["no_kit"].code == "invalid_kit"
     assert got["installed"]["state"] == "failed" and "已经装了 brain-kit" in got["installed"]["error"]
     assert got["no_default"]["state"] == "failed" and "找不到默认分支 develop" in got["no_default"]["error"]
-    assert got["symlink"]["state"] == "failed" and ".kiro" in got["symlink"]["error"] and "符号链接" in got["symlink"]["error"]
-    assert checks(got["inspect_linked"])["links"]["level"] == "FAIL" and got["inspect_linked"]["next"] == "fix"
-    for r in (plain, linked):
+    if links:
+        err = got["symlink"]["error"]
+        assert got["symlink"]["state"] == "failed" and ".kiro" in err and "符号链接" in err
+        assert checks(got["inspect_linked"])["links"]["level"] == "FAIL" and got["inspect_linked"]["next"] == "fix"
+    for r in (plain, linked) if links else (plain,):
         assert sh("git", "-C", r, "branch", "--list", "brain/install").stdout == ""
     assert not (home / "workplace" / "brain-app").exists()      # no worktree was made for any of them
 
@@ -501,8 +517,7 @@ def test_remove_from_the_list_touches_no_file(tmp_path, home):
     async def go():
         before = await svc.status()
         removed = await svc.repo_remove({"path": str(a)})
-        import shutil
-        shutil.rmtree(gone)
+        appkit.rmtree(gone)
         removed_gone = await svc.repo_remove({"path": str(gone)})
         with pytest.raises(AppError) as e:
             await svc.repo_remove({"path": str(tmp_path / "never-listed")})
@@ -568,7 +583,8 @@ def test_publish_pushes_the_branch_and_opens_the_mr_with_the_persons_token(tmp_p
     p, stale, no_token, first, again, status = started(svc, go)
     assert p["can_open_mr"] is False and stale.code == "stale_confirm"
     assert no_token["ok"] and no_token["pushed"] and no_token["mr"] is None and "没有 GitLab 令牌" in no_token["text"]
-    assert no_token["commands"][0] == "git -C %s push origin brain/install" % repo.resolve()
+    # quoted as a POSIX shell quotes it (shlex): a Windows path is put in single quotes, which PowerShell takes too
+    assert no_token["commands"][0] == "git -C %s push origin brain/install" % shlex.quote(str(repo.resolve()))
     assert no_token["commands"][1].startswith("glab mr create -R https://gitlab.example.com/grp/pay --source-branch "
                                               "brain/install --target-branch main")
     assert no_token["new_mr_url"] == ("https://gitlab.example.com/grp/pay/-/merge_requests/new?merge_request%5Bsource_branch"
@@ -641,7 +657,7 @@ def test_a_tampered_install_record_is_not_trusted(tmp_path, home):
 def test_the_routes_refuse_bad_paths_before_anything_runs(tmp_path, home):
     repo, _ = plain_repo(tmp_path)
     (tmp_path / "a-file").write_text("x")
-    os.symlink(str(repo), str(tmp_path / "link"))
+    dir_link(repo, tmp_path / "link")
     svc = make_service(tmp_path, [])
     routes = mod("handlers").build_routes(svc, AppRoute, web=FakeWeb(), is_owner=lambda _r: True)
 
@@ -722,3 +738,21 @@ def test_pure_helpers():
     assert fail("fatal: unable to access 'https://h/': Could not resolve host: h") == "unreachable"
     assert fail("whatever", 124) == "timeout"
     assert importer.planted_link(os.path.realpath("/tmp")) is None
+
+
+def test_core_autocrlf_true_is_a_warning_with_its_fix():
+    """Git for Windows' installer sets core.autocrlf=true: the checkout's text files become CRLF and approved pages can
+    look changed since their approval."""
+    importer = mod("importer")
+
+    class G:
+        def __init__(self, value):
+            self.value = value
+
+        def out(self, *args):
+            assert args == ("config", "--get", "core.autocrlf")
+            return self.value
+
+    assert "core.autocrlf=true" in importer.autocrlf_problem(G("true\n"))
+    assert importer.autocrlf_problem(G("false")) == importer.autocrlf_problem(G("input")) == importer.autocrlf_problem(G("")) == ""
+    assert "git config core.autocrlf false" in importer.AUTOCRLF_TODO

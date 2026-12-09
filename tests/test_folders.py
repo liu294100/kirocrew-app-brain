@@ -5,6 +5,7 @@ import asyncio
 from pathlib import Path
 
 from appkit import FakeGateway, GatewayError, mod
+from brainfix import needs_brainkit
 
 gateway = mod("gateway")
 
@@ -359,6 +360,7 @@ def test_two_starts_of_the_app_at_once_on_its_data_dir_make_one_repo_folder(tmp_
 
 # ---- the app: 打开会话 and 开审查会话 in the repo's folder; the older folders moved on start; what stays said in 设置 -- #
 
+@needs_brainkit
 def test_open_and_review_sessions_of_a_requirement_open_in_its_folder_inside_its_repo_folder(tmp_path, home):
     from brainfix import make_service, run
     from test_todo_answer import setup
@@ -379,6 +381,7 @@ def test_open_and_review_sessions_of_a_requirement_open_in_its_folder_inside_its
         f["id"] for f in gw.folder_rows if f["name"] == "PAY-1 · refund")
 
 
+@needs_brainkit
 def test_on_start_the_older_folders_move_into_their_repo_folder_and_the_one_that_cannot_is_said_in_settings(tmp_path, home):
     import json
 
@@ -424,6 +427,7 @@ def test_on_start_the_older_folders_move_into_their_repo_folder_and_the_one_that
                      "fix": None, "repo": None, "raw": ""}]
 
 
+@needs_brainkit
 def test_settings_checks_the_stuck_folders_again_so_a_row_goes_once_dragged_in_or_once_kirocrew_answers(tmp_path, home):
     import json
 

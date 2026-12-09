@@ -366,7 +366,7 @@ MARKS = {"request": "request", "approve": "approved", "reject": "rejected", "ref
 ASKS = {"RELEASE": "acceptance", "DESIGN": "design", "INCEPTION": "design", "PLAN": "plan", "REQUIREMENTS": "requirements"}
 
 
-DocsByCommit = dict[str, dict[str, str]]
+DocsByCommit = dict[str, dict[str, str]]     # sha -> {document: its sha256s, space-separated (stages._holds)}
 
 
 def _branch_commits(t: dict[str, Any] | None, subjects: dict[str, str], changes: dict[str, list[dict[str, Any]]],

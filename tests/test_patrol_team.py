@@ -20,7 +20,7 @@ import pytest
 from appkit import BRAINKIT, ROOT, FakeGateway, GatewayError, commit_file, git_repo, mod, sh
 from brainfix import make_service, needs_brainkit, run
 from http_fakes import AppRoute, FakeWeb, call
-from patrolfix import BASE, JENKINS_BASE, Clock, FakeJenkins, PatrolGitLab
+from patrolfix import BASE, JENKINS_BASE, Clock, FakeJenkins, PatrolGitLab, sent
 from test_contract import diff_keys, fixture
 
 pytestmark = needs_brainkit
@@ -110,7 +110,7 @@ def test_a_round_gives_an_mr_s_open_thread_to_a_brain_patrol_session_of_its_own(
     assert "讨论 %s，评论 #%d，@carol，在 src/discount.py:1" % (d["id"], d["notes"][0]["id"]) in told[0]
     helper = "%s -I %s --config %s --brainkit %s --project grp/repo --mr 7" % (
         mod("constants").PYTHON_BIN, ROOT / "backend" / "core" / "team" / "patrol_reply.py", w.root / "bridge.json", kit_dir)
-    assert helper + " --discussion" in told[0] and "工作区：%s" % ws in told[0]
+    assert sent(helper, str(ws), "--discussion <讨论号>") in told[0] and "工作区：%s" % ws in told[0]
     # the page: the MR at work in that session, with the fixture's keys
     item, = seen.body["items"]
     assert (item["state"], item["slot"], item["problems"]) == (
@@ -132,6 +132,8 @@ def test_bridge_json_s_jenkins_is_read_where_team_mode_starts_and_a_new_jenkins_
     token = w.root / "jenkins-token"
     token.write_text(jk.token + "\n")
     token.chmod(0o600)
+    if os.name == "nt":                  # Windows: the ACL says who reads it, not the mode
+        mod("secure").make_private(token)
     bridge = w.root / "bridge.json"
     block = {"base": JENKINS_BASE, "user": jk.user, "token_file": str(token)}
     bridge.write_text(json.dumps(dict(json.loads(bridge.read_text()), jenkins=block)))

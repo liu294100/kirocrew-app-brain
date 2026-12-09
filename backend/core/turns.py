@@ -102,7 +102,7 @@ def _task(m: Mapping[str, Any], s: Slot) -> Dict[str, Any]:
 
 def _call(m: Mapping[str, Any], s: Slot, lo: float, hi: float, scrub: Callable[[str], str]) -> Dict[str, Any]:
     """A call, its detail said relative to the worktree and scrubbed before tool_call cuts it to 120 characters."""
-    c = sessions.tool_call(dict(m), lambda x: scrub(pseudonymize(x.replace(s.cwd.rstrip("/") + "/", "") if s.cwd else x)))
+    c = sessions.tool_call(dict(m), lambda x: scrub(pseudonymize(sessions.under_cwd(x, s.cwd))))
     at = c["at"] or None
     return {"at": at, "tool": sessions.call_name(c), "detail": c["detail"], "in_round": at is not None and lo <= at <= hi}
 

@@ -26,7 +26,7 @@ import pytest
 from appkit import BRAINKIT, ROOT, FakeGateway, GatewayError, commit_file, git_repo, mod, sh
 from brainfix import needs_brainkit
 from patrolfix import (BASE, JENKINS_BASE, JENKINS_ROOT_URL, SHA, Clock, FakeJenkins, FakeSessions, FakeWorkspaces,
-                       PatrolGitLab, NOTE, note, pipeline, pipeline_lines)
+                       PatrolGitLab, NOTE, note, pipeline, pipeline_lines, sent)
 
 pytestmark = needs_brainkit
 P, PID = "grp/repo", 42
@@ -79,6 +79,8 @@ class World:
         token = self.tmp / "jenkins-token"
         token.write_text(self.jk.token + "\n")
         token.chmod(0o600)
+        if os.name == "nt":                  # Windows: the ACL says who reads it, not the mode
+            mod("secure").make_private(token)
         block = {"base": JENKINS_BASE, "user": self.jk.user, "token_file": str(token)}
         self.jenkins = mod("team.jenkins").Jenkins.of(block, self.gl)
         self.patrol.close()
@@ -140,7 +142,8 @@ def test_each_problem_kind_is_found_and_the_session_is_told_each_with_its_ids(bk
     assert "   > 百分比要限制在 0-100\n   > 超出就报错" in rv
     helper = ("/usr/bin/python3 -I /app/backend/core/team/patrol_reply.py --config /setup/bridge.json --brainkit /kit "
               "--project grp/repo --mr 3")
-    assert helper + " --discussion <讨论号> -" in rv and helper + " --note -" in rv
+    where = "/Users/alice/workplace/brain-team/patrol/42-3"
+    assert sent(helper, where, "--discussion <讨论号>") in rv and sent(helper, where, "--note") in rv
     assert "变量名改一下" not in rv and "整体可以" not in rv and "这个早改好了" not in rv
     assert "git push origin HEAD:feature（不加 --force）" in rv
     # both turns end: the review is answered, the pipeline worked once; the conflict goes out
@@ -419,6 +422,8 @@ def reader(tmp_path, jk):
     token = tmp_path / "jenkins-token"
     token.write_text(jk.token + "\n")
     token.chmod(0o600)
+    if os.name == "nt":                  # Windows: the ACL says who reads it, not the mode
+        mod("secure").make_private(token)
     return mod("team.jenkins").Jenkins.of({"base": JENKINS_BASE, "user": jk.user, "token_file": str(token)}, jk)
 
 
@@ -682,7 +687,7 @@ def test_a_person_s_plain_comment_since_patrol_started_is_worked_and_answered_on
     assert "README" not in msg and "Code Quality" not in msg and "上一轮的总结" not in msg
     helper = ("/usr/bin/python3 -I /app/backend/core/team/patrol_reply.py --config /setup/bridge.json --brainkit /kit "
               "--project grp/repo --mr 5")
-    assert "先引用它的原话（每行前面加 > ）" in msg and helper + " --note '回复的话'" in msg and "--discussion" not in msg
+    assert "先引用它的原话（每行前面加 > ）" in msg and sent(helper, "/Users/alice/workplace/brain-team/patrol/42-5", "--note") in msg and "--discussion" not in msg
     w.sessions.end()
     w.later()
     w.round()
@@ -1272,6 +1277,8 @@ def reply_world(tmp_path):
     token = tmp_path / "bridge-gitlab-token"
     token.write_text("bridge-tok\n")
     token.chmod(0o600)
+    if os.name == "nt":                  # Windows: the ACL says who reads it, not the mode
+        mod("secure").make_private(token)
     cfg = tmp_path / "bridge.json"
     cfg.write_text(json.dumps({"gitlab": {"base": BASE, "token_env": "PATROL_TEST_NO_ENV", "token_file": str(token)}}))
     return gl, d, ["--config", str(cfg), "--brainkit", str(BRAINKIT), "--project", P, "--mr", "7"]

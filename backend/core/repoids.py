@@ -116,7 +116,8 @@ class RepoIds:
             deadline = time.monotonic() + LOCK_WAIT_S
             while not filelock.try_lock(fh):
                 if time.monotonic() >= deadline:
-                    raise TimeoutError("timed out waiting for repository id lock")
+                    raise filelock.LockTimeout("另一个 Brain 交付进程正在改仓库编号的记录（等了 %d 秒）：等一会儿再试一次"
+                                               % LOCK_WAIT_S)
                 time.sleep(0.05)
             try:
                 yield

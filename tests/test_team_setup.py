@@ -267,6 +267,12 @@ def registered(home):
         (home / ".kiro" / "agents" / ("brain--%s.json" % spec["name"])).write_text(json.dumps(spec), encoding="utf-8")
 
 
+def local_url(path):
+    """A local repository as GitLab's SSH address in the fake: its path on POSIX; a file:// URL on Windows, where the
+    path's backslashes would not end in the project's ``grp/pay.git`` (setup.clone_template) and git takes the URL."""
+    return path.as_uri() if os.name == "nt" else str(path)
+
+
 @pytest.fixture
 def world(tmp_path, home):
     bk = mod("bk")
@@ -276,7 +282,7 @@ def world(tmp_path, home):
     bare.parent.mkdir(parents=True)
     sh("git", "init", "-q", "--bare", bare)
     admin = "fake-" + secrets.token_hex(12)      # made at run time: no token-looking text in the source
-    ssh_url = bare.as_uri() if os.name == "nt" else str(bare)
+    ssh_url = local_url(bare)
     w = {"tmp": tmp_path, "home": home, "admin": admin, "bare": bare, "ssh_url": ssh_url, "team": [], "signer": []}
     w["gl"] = FakeGitLab(admin, ssh_url, kit_file(tmp_path))
     yield w
@@ -409,7 +415,8 @@ def test_a_first_run_builds_the_runner_and_waits_for_the_kit_mr(world):
     assert ps.runs.is_dir() and ps.cache.is_dir() and str(ps.runs).startswith(str(world["home"] / "workplace"))
     # brain-kit wrote brain-run, its hooks on this runnerd.json; brain-patrol beside it, brain-run's shape without them
     spec = json.loads(ps.agent_spec.read_text())
-    assert any(str(ps.runnerd_json) in h.get("command", "")
+    runnerd_in_hook = str(ps.runnerd_json).replace("\\", "/") if os.name == "nt" else str(ps.runnerd_json)  # cmd.exe's
+    assert any(runnerd_in_hook in h.get("command", "")
                for rows in spec["hooks"].values() for h in rows)
     patrol = json.loads((ps.agent_spec.parent / "brain-patrol.json").read_text())
     patrol_mode = mode(ps.agent_spec.parent / "brain-patrol.json")
@@ -817,7 +824,7 @@ def test_the_kit_mr_waits_until_it_is_merged_then_is_done(world):
 
 def test_push_auto_falls_back_to_a_project_token_when_ssh_does_not_reach_gitlab(world):
     gl = world["gl"]
-    gl.ssh_url = str(world["tmp"] / "nowhere" / "grp" / "pay.git")
+    gl.ssh_url = local_url(world["tmp"] / "nowhere" / "grp" / "pay.git")
     view, ps = build(world)
     assert everything_done(view)
     push = next(s for s in view["steps"] if s["id"] == "push")
@@ -837,7 +844,7 @@ def test_push_auto_falls_back_to_a_project_token_when_ssh_does_not_reach_gitlab(
 
 
 def test_a_bot_token_git_cannot_clone_with_fails_the_push_step(world):
-    world["gl"].ssh_url = str(world["tmp"] / "nowhere" / "grp" / "pay.git")
+    world["gl"].ssh_url = local_url(world["tmp"] / "nowhere" / "grp" / "pay.git")
     world["https_down"] = True                           # e.g. HTTPS git behind the single sign-on the API is not
     view, ps = build(world)
     push = next(s for s in view["steps"] if s["id"] == "push")
@@ -870,7 +877,7 @@ def test_a_scope_gitlab_does_not_give_project_tokens_is_said_as_its_refusal(worl
     """GitLab answers 400 to a project token asked with a scope project tokens cannot have: the step says GitLab
     refused the request, which running again does not change, and GitLab's words are under 细节."""
     setup = mod("team.setup")
-    world["gl"].ssh_url = str(world["tmp"] / "nowhere" / "grp" / "pay.git")
+    world["gl"].ssh_url = local_url(world["tmp"] / "nowhere" / "grp" / "pay.git")
     monkeypatch.setattr(setup, "BOT_SCOPES", setup.BOT_SCOPES + ("read_user",))
     view, _ = build(world)
     push = next(s for s in view["steps"] if s["id"] == "push")
@@ -879,13 +886,13 @@ def test_a_scope_gitlab_does_not_give_project_tokens_is_said_as_its_refusal(worl
 
 
 def test_push_ssh_alone_fails_when_ssh_does_not_reach_gitlab(world):
-    world["gl"].ssh_url = str(world["tmp"] / "nowhere" / "grp" / "pay.git")
+    world["gl"].ssh_url = local_url(world["tmp"] / "nowhere" / "grp" / "pay.git")
     view, ps = build(world, push="ssh")
     assert statuses(view)["push"] == "failed" and not world["gl"].made("brain-bot")
 
 
 def test_the_persons_token_is_never_written(world):
-    world["gl"].ssh_url = str(world["tmp"] / "nowhere" / "grp" / "pay.git")   # token mode: every file there is
+    world["gl"].ssh_url = local_url(world["tmp"] / "nowhere" / "grp" / "pay.git")   # token mode: every file there is
     _, ps = build(world)
     build(world)
     gl = world["gl"]
@@ -1094,6 +1101,9 @@ def test_the_app_runs_it_in_the_background_and_team_mode_starts_with_the_signer(
             (update / "signer").mkdir(parents=True)
             code = (ROOT / signerproc.SCRIPT).read_text(encoding="utf-8")
             (update / signerproc.SCRIPT).write_text(code + "\n# updated\n", encoding="utf-8")
+            if os.name == "nt":                                         # the signer loads the app's bkwin.py there
+                (update / "backend" / "core").mkdir(parents=True)
+                shutil.copy(ROOT / "backend" / "core" / "bkwin.py", update / "backend" / "core" / "bkwin.py")
             updated = signerproc.ensure(signer, update, python), signerproc.ensure(signer, update, python)
             return bad, started, again, end, got, team, signer, pid, same, new_token, changed, old_gone, updated
         finally:
@@ -1264,7 +1274,7 @@ def test_the_command_line_says_one_line_per_step(world):
     finally:
         signerproc.stop(root / "signer.json")
         served.stop()
-    assert left is not None
+    assert left is not None, first.stdout + first.stderr + second.stdout + second.stderr
     lines = first.stdout.splitlines()
     assert first.returncode == 0 and len(lines) == 16, first.stdout + first.stderr
     assert lines[0].startswith("✓ 找到项目  grp/pay") and lines[6].startswith("… kit.json 的 MR  开了 MR !7")
@@ -1357,7 +1367,7 @@ def team(tmp_path, home):
         bare = tmp_path / "origin" / (path + ".git")
         bare.parent.mkdir(parents=True, exist_ok=True)
         sh("git", "init", "-q", "--bare", bare)
-        projects[path] = (pid, str(bare), kit, (("alice", 40),) + PEOPLE[path] + (("brain-bridge", 30), ("brain-bot", 30)))
+        projects[path] = (pid, local_url(bare), kit, (("alice", 40),) + PEOPLE[path] + (("brain-bridge", 30), ("brain-bot", 30)))
     admin = "fake-" + secrets.token_hex(12)
     gl = FakeTeam(admin, projects)
     yield {"tmp": tmp_path, "home": home, "admin": admin, "gl": gl, "team": [], "signer": [],
@@ -1491,7 +1501,7 @@ def test_without_a_one_time_token_brain_bridge_makes_the_labels_and_mrs(team):
     assert everything_done(view), [(s["id"], s["status"], s["message"], s["detail"][:200]) for s in view["steps"]]
     assert {c[4] for r in gl.repos.values() for c in r.writes()} == {"brain-bridge"} and len(gl.repos["grp/b"].mrs) == 1
     assert step(view, "project")["projects"][0]["message"] == "默认分支 main；桥的账号（brain-bridge）是 Developer"
-    assert json.loads(ps.runnerd_json.read_text())["clone_url"] == str(team["tmp"] / "origin") + "/{project}.git"
+    assert json.loads(ps.runnerd_json.read_text())["clone_url"] == local_url(team["tmp"] / "origin") + "/{project}.git"
     assert not ps.token("bot").exists() and view["accounts"] == {"bridge": "brain-bridge", "bot": ""}
     kit = json.loads(gl.repos["grp/b"].files["brain/runner-setup"][KIT])
     assert (kit["bridge_user"], kit["bot_users"]) == ("brain-bridge", ["brain-bot"])

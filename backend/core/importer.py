@@ -113,13 +113,24 @@ def planted_link(path: str) -> tuple[str, str] | None:
         except OSError:
             return None
         owner = getattr(st, "st_uid", 0)
-        if stat.S_ISLNK(st.st_mode) and (os.name == "nt" or owner != 0):
+        if (stat.S_ISLNK(st.st_mode) or _junction(cur, st)) and (os.name == "nt" or owner != 0):
             try:
                 to = os.readlink(cur)
             except OSError:
                 to = "?"
             return cur, to
     return None
+
+
+def _junction(path: str, st: os.stat_result) -> bool:
+    """A directory junction on Windows: a link any user can make there without the symlink privilege (mklink /J),
+    which lstat does not call a symlink. A volume mounted on a folder has the same reparse tag; it is no link."""
+    if os.name != "nt" or getattr(st, "st_reparse_tag", 0) != getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", -1):
+        return False
+    try:
+        return "\\Volume{" not in os.readlink(path)
+    except OSError:
+        return True
 
 
 def checked_path(raw: Any, what: str = "目录") -> str:
@@ -831,6 +842,19 @@ def choices(top: str, *, purpose: str = "install", cfg: dict[str, Any] | None = 
 
 # ---- 检查 (read only) ----------------------------------------------------------------------------------------------- #
 
+AUTOCRLF_TODO = ("在这个仓库里运行 git config core.autocrlf false（只改这个仓库），再把文件重新检出：git checkout -- . "
+                 "（会丢掉没提交的改动，先提交）")
+
+
+def autocrlf_problem(g: Any) -> str:
+    """Why core.autocrlf=true (Git for Windows' installer default) is a problem here, or "": git then writes the
+    checkout's text files with CRLF, while Lean pins an approved page by its bytes as committed (LF), so pages read from
+    the disk can look changed since their approval (stale) though nobody edited them."""
+    if (g.out("config", "--get", "core.autocrlf") or "").strip().lower() != "true":
+        return ""
+    return "git 设了 core.autocrlf=true：工作区里的文件换成了 CRLF，批过的页面会看起来像是批了以后又改过"
+
+
 def row(cid: str, level: str, label: str, why: str, todo: str = "") -> dict[str, str]:
     return {"id": cid, "level": level, "label": label, "why": why, "todo": todo}
 
@@ -956,6 +980,9 @@ def inspect(raw: Any, *, listed: dict[str, str], records: Records, who: identity
                                                                                else ""), todo))
     else:
         checks.append(row("clean", "OK", "工作区", "没有没提交的改动"))
+    crlf = autocrlf_problem(g)
+    if crlf:
+        checks.append(row("crlf", "WARN", "换行符", crlf, AUTOCRLF_TODO))
     rec = records.get(top)
     pend = None if has_kit else pending_state(top, rec, token=token)
     on_default = bool(d) and any(has_at(g, r, KIT) for r in ("refs/remotes/origin/" + d, "refs/heads/" + d))

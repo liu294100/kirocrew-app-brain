@@ -9,6 +9,8 @@ import os
 import threading
 import time
 
+import pytest
+
 from appkit import mod
 from brainfix import make_project, make_service, needs_brainkit, run, sh, start_in_worktree
 
@@ -140,7 +142,12 @@ def test_a_symlinked_mr_md_is_not_read(tmp_path, home):
     secret = home / ".brain" / "gitlab-token"
     secret.parent.mkdir(parents=True, exist_ok=True)
     secret.write_text("glpat-not-for-the-page\n")
-    os.symlink(str(secret), str(wt / "runs" / "PAY-1" / "MR.md"))
+    try:
+        os.symlink(str(secret), str(wt / "runs" / "PAY-1" / "MR.md"))
+    except OSError:
+        if os.name != "nt":
+            raise
+        pytest.skip("Windows without the symlink privilege: no symlink, and git checks one out as a plain file")
     sh("git", "-C", wt, "add", "-A")
     sh("git", "-C", wt, "commit", "-qm", "a link")
     svc = make_service(tmp_path, [repo])

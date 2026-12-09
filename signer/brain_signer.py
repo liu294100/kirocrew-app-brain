@@ -168,6 +168,22 @@ def read_request(path):
         return None
 
 
+def _windows_brainkit():
+    """Native Windows (same-user mode, where the app's own signer runs): brain-kit's common.run and runrec.path as the
+    app has them there (backend/core/bkwin.py, loaded by its file), before the rest of brain-kit is imported."""
+    import importlib.util
+    here = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "backend", "core", "bkwin.py")
+    spec = importlib.util.spec_from_file_location("_brain_signer_bkwin", here)
+    if spec is None or spec.loader is None or not os.path.isfile(here):
+        raise SystemExit("brain-signer: %s is missing (the app's Windows fixes for brain-kit)" % here)
+    bkwin = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(bkwin)
+    import brainkit.common as common
+    bkwin.apply(common)
+    import brainkit.runrec as runrec
+    bkwin.apply(common, runrec)
+
+
 def load_brainkit(path):
     path = os.path.realpath(os.path.expanduser(path or "/opt/brain-kit"))
     if not os.path.isfile(os.path.join(path, "brainkit", "__init__.py")):
@@ -176,6 +192,8 @@ def load_brainkit(path):
     import importlib
     import brainkit  # noqa: F401
     import inspect
+    if os.name == "nt":
+        _windows_brainkit()
     lacking = []
     for mod, attr in NEEDS:
         obj = importlib.import_module("brainkit." + mod)

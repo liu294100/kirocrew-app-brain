@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import argparse
 import importlib
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -85,6 +86,11 @@ def line(r: Any, what: str, indent: str) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    if os.name == "nt":
+        # -I ignores PYTHONUTF8/PYTHONIOENCODING, and a pipe on Windows takes the locale's code page (GBK has no ✓)
+        for stream in (sys.stdout, sys.stderr):
+            if hasattr(stream, "reconfigure"):
+                stream.reconfigure(encoding="utf-8", errors="replace")
     ap = argparse.ArgumentParser(prog="runner_setup.py", description="一键建运行机（同一个系统用户）")
     ap.add_argument("--root", required=True, help="the runner's files (the app uses ~/.brain/team-setup)")
     ap.add_argument("--gitlab", required=True, help="GitLab's address, https://gitlab.example.com")

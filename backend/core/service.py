@@ -1121,7 +1121,8 @@ class Service:
         rd = outputs_mod.GitReader(git)
         out = {}
         for sha, cs in changes.items():
-            got = {c["path"]: rd.digest(sha, c["path"]) for c in cs if stages.is_doc(c["path"], intent)}
+            # each sha256 Lean may have recorded for it, space-separated: one but on Windows (GitReader.forms)
+            got = {c["path"]: " ".join(rd.forms(sha, c["path"])) for c in cs if stages.is_doc(c["path"], intent)}
             out[sha] = {p: h for p, h in got.items() if h}
         return out
 
@@ -1614,8 +1615,10 @@ class Service:
             tools = int(stats.get("tools") or stats.get("tool_count") or info.tool_count or 0)
             total_turns += turns
             total_tools += tools
-            repo = next((r for r in self.repos.values() if (info.cwd and os.path.realpath(info.cwd).startswith(
-                         os.path.realpath(r.path) + os.sep)) or (info.repo_folder and info.repo_folder == r.name)), None)
+            cwd = os.path.normcase(os.path.realpath(info.cwd)) if info.cwd else ""
+            repo = next((r for r in self.repos.values() if (cwd and (cwd + os.sep).startswith(
+                         os.path.normcase(os.path.realpath(r.path)) + os.sep))
+                         or (info.repo_folder and info.repo_folder == r.name)), None)
             rows.append({"slot": info.slot, "repo": repo.id if repo else None, "repo_name": repo.name if repo else "",
                          "key": info.key or None, "kind": info.kind or "local", "model": info.model or "",
                          "requested_at": info.requested, "credits": round(float(credits), 3) if credits is not None else None,

@@ -8,6 +8,7 @@ import json
 import pytest
 
 from appkit import mod
+from brainfix import needs_brainkit
 
 repoids = mod("repoids")
 RepoIds = repoids.RepoIds
@@ -72,6 +73,7 @@ def test_two_apps_on_one_data_dir_never_give_one_id_to_two_paths(tmp_path):
     assert json.loads(f.read_text())["ids"] == dict(SAVED["ids"], **{"/w/x": x, "/w/y": y})
 
 
+@needs_brainkit
 def test_the_settings_page_hears_of_a_damaged_file_and_the_file_stays(tmp_path, home):
     from brainfix import make_project, make_service
     from test_import import started
@@ -87,6 +89,7 @@ def test_the_settings_page_hears_of_a_damaged_file_and_the_file_stays(tmp_path, 
     assert started(fine, fine.status)["repo_ids_problem"] == ""
 
 
+@needs_brainkit
 def test_a_damaged_file_after_a_removal_keeps_the_ids_from_its_copy(tmp_path, home):
     """pay r1, shop r2; the file is cut short and pay is removed: shop stays r2 (it was r1 for that run before)."""
     from brainfix import make_project, make_service
@@ -128,3 +131,17 @@ def test_without_a_good_copy_no_repo_is_numbered_until_it_is_rebuilt_from_the_re
     assert "shop" in got["text"] and "pay" in got["text"], got["text"]
     assert [(r["repo"], r["key"]) for r in ov["rows"]] == [("r2", "SHOP-1")]
     assert json.loads((data / "repo_ids.json").read_text())["ids"] == {str(shop): "r2", str(pay): "r3"}
+
+
+def test_a_lock_held_past_the_wait_says_so_in_words(tmp_path, monkeypatch):
+    filelock = mod("filelock")
+    monkeypatch.setattr(repoids, "LOCK_WAIT_S", 0.2)
+    ids = RepoIds(tmp_path / "repo_ids.json")
+    with open(tmp_path / "repo_ids.json.lock", "a+b") as other:
+        assert filelock.try_lock(other)
+        try:
+            with pytest.raises(filelock.LockTimeout, match="另一个 Brain 交付进程正在改仓库编号的记录"):
+                ids.of([A])
+        finally:
+            filelock.unlock(other)
+    assert ids.of([A]) == {A: "r1"}

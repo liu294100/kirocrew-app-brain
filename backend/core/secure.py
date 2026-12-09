@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import csv
-import io
 import locale
 import os
 import stat
@@ -17,13 +15,8 @@ _SYSTEM_SIDS = ("S-1-5-18", "S-1-5-32-544", "S-1-3-0", "S-1-3-4")
 def _current_sid() -> str:
     if not WINDOWS:
         return ""
-    try:
-        p = subprocess.run(["whoami.exe", "/user", "/fo", "csv", "/nh"], capture_output=True,
-                           encoding=locale.getpreferredencoding(False), errors="replace", timeout=10, check=False)
-        row = next(csv.reader(io.StringIO(p.stdout or "")), [])
-        return row[1].strip() if p.returncode == 0 and len(row) > 1 else ""
-    except (OSError, subprocess.SubprocessError):
-        return ""
+    from . import win32        # Win32 through ctypes: no whoami.exe or PowerShell started per call
+    return win32.current_sid()
 
 
 def make_private(path: str | os.PathLike[str], *, directory: bool = False) -> None:
@@ -54,25 +47,12 @@ def is_private(path: str | os.PathLike[str]) -> bool:
             return stat.S_IMODE(os.stat(target).st_mode) & 0o077 == 0
         except OSError:
             return False
-    script = r'''$ErrorActionPreference = "Stop"
-$me = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-$ok = $true
-(Get-Acl -LiteralPath $env:BRAIN_ACL_PATH).Access | ForEach-Object {
-  $sid = $_.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value
-  if ($_.AccessControlType -eq [System.Security.AccessControl.AccessControlType]::Allow -and
-      $sid -notin @($me, "S-1-5-18", "S-1-5-32-544", "S-1-3-0", "S-1-3-4")) { $ok = $false }
-}
-if ($ok) { exit 0 } else { exit 3 }
-'''
-    try:
-        env = dict(os.environ)
-        env["BRAIN_ACL_PATH"] = target
-        p = subprocess.run(["powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script],
-                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                           timeout=20, check=False, env=env)
-        return p.returncode == 0
-    except (OSError, subprocess.SubprocessError):
-        return False
+    # the DACL's allow entries through Win32 (ctypes): no PowerShell per call, and no Get-Acl, whose module Windows
+    # PowerShell cannot load when PSModulePath also names PowerShell 7's modules. Unreadable or unknown: not private.
+    from . import win32
+    me = win32.current_sid()
+    sids = win32.allowed_sids(target)
+    return bool(me) and sids is not None and all(sid in (me,) + _SYSTEM_SIDS for sid in sids)
 
 
 def read_private(path: str | os.PathLike[str]) -> str:

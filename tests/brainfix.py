@@ -12,6 +12,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -22,7 +23,7 @@ import pytest
 
 from appkit import BRAINKIT, CREW_SRC, FakeGateway, commit_file, git_repo, mod, no_hooks_config, sh
 
-HAVE_BRAINKIT = (BRAINKIT / "brainkit" / "__init__.py").is_file() and (
+HAVE_BRAINKIT = (BRAINKIT / "brainkit" / "__init__.py").is_file() and (BRAINKIT / "bin" / "brain").is_file() and (
     BRAINKIT / "vendor" / "aidlc-lean" / "install.sh").is_file()
 needs_brainkit = pytest.mark.skipif(not HAVE_BRAINKIT, reason="brain-kit checkout not found")
 PY = "/usr/bin/python3" if os.access("/usr/bin/python3", os.X_OK) else sys.executable
@@ -31,18 +32,58 @@ PY = "/usr/bin/python3" if os.access("/usr/bin/python3", os.X_OK) else sys.execu
 def brain(repo: Path, *args: str, check: bool = True, env: dict | None = None) -> subprocess.CompletedProcess:
     e = {"GIT_TERMINAL_PROMPT": "0"}
     e.update(env or {})
+    if os.name == "nt":      # as the app runs it there (intake.brain_cmd): Lean installed without bash, UTF-8 mode
+        launcher = Path(__file__).resolve().parents[1] / "backend" / "core" / "brain_win.py"
+        return sh(PY, "-X", "utf8", "-I", launcher, BRAINKIT, *args, cwd=repo, check=check, env=e)
     return sh(PY, "-I", BRAINKIT / "bin" / "brain", *args, cwd=repo, check=check, env=e)
 
 
 def lean(repo: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess:
+    if os.name == "nt":
+        return sh(PY, "-X", "utf8", ".kiro/aidlc-lean/aidlc_lean.py", *args, cwd=repo, check=check)
     return sh(PY, ".kiro/aidlc-lean/aidlc_lean.py", *args, cwd=repo, check=check)
+
+
+# A repo right after `brain install` is the same for every test but for Lean's random clone id (checked: same files,
+# same .git/config, nothing written to HOME), so each test process installs once per (name, prefix) and copies it.
+# A process start costs far more on Windows; elsewhere BRAIN_TEST_TEMPLATES=1 turns it on, 0 turns it off.
+USE_TEMPLATES = os.environ.get("BRAIN_TEST_TEMPLATES", "1" if os.name == "nt" else "0") == "1"
+_templates: dict[tuple[str, str], Path] = {}
+
+
+def _installed(name: str, prefix: str) -> Path:
+    key = (name, prefix)
+    if key not in _templates:
+        import atexit
+        import getpass
+        import tempfile
+        base = Path(tempfile.gettempdir()) / ("pytest-of-%s" % getpass.getuser())    # where pytest's tmp_path is
+        base.mkdir(exist_ok=True)
+        top = Path(tempfile.mkdtemp(prefix="brain-template-", dir=base))
+        atexit.register(shutil.rmtree, top, True)
+        repo = git_repo(top / name)
+        commit_file(repo, "README.md", "# %s\n" % name, "init")
+        brain(repo, "install", ".", "--prefix", prefix)
+        _templates[key] = repo
+    return _templates[key]
+
+
+def _copy_installed(name: str, prefix: str, dst: Path) -> Path:
+    src = _installed(name, prefix)
+    shutil.copytree(src, dst, symlinks=True)
+    cfg = dst / ".git" / "config"           # core.hooksPath (no_hooks_config) names the template's own .git
+    cfg.write_text(cfg.read_text(encoding="utf-8").replace(src.as_posix(), dst.as_posix()), encoding="utf-8")
+    return dst
 
 
 def make_project(root: Path, name: str = "pay", prefix: str = "PAY", origin: bool = False,
                  kit: dict | None = None) -> Path:
-    repo = git_repo(root / name)
-    commit_file(repo, "README.md", "# %s\n" % name, "init")
-    brain(repo, "install", ".", "--prefix", prefix)
+    if USE_TEMPLATES:
+        repo = _copy_installed(name, prefix, root / name)
+    else:
+        repo = git_repo(root / name)
+        commit_file(repo, "README.md", "# %s\n" % name, "init")
+        brain(repo, "install", ".", "--prefix", prefix)
     if kit:
         p = repo / ".brain" / "kit.json"
         data = json.loads(p.read_text(encoding="utf-8"))
@@ -121,9 +162,19 @@ def home(tmp_path, monkeypatch):
         monkeypatch.delenv(k, raising=False)
     fake_kc = tmp_path / "bin" / "kirocrew"
     fake_kc.parent.mkdir(parents=True)
-    fake_kc.write_text("#!/bin/sh\nif [ \"$2\" = get ]; then cat \"%s\" 2>/dev/null; exit 0; fi\n"
-                       "echo \"$4\" > \"%s\"; echo set\n" % (tmp_path / "engine", tmp_path / "engine"), encoding="utf-8")
-    fake_kc.chmod(0o755)
+    if os.name == "nt":     # no /bin/sh: the same fake in Python, behind the .cmd the app starts as kirocrew there
+        script = fake_kc.with_suffix(".py")
+        script.write_text("import sys\nengine = %r\nif sys.argv[2] == 'get':\n    try:\n"
+                          "        print(open(engine, encoding='utf-8').read(), end='')\n    except OSError:\n"
+                          "        pass\n    sys.exit(0)\nopen(engine, 'w', encoding='utf-8').write(sys.argv[4] + '\\n')\n"
+                          "print('set')\n" % str(tmp_path / "engine"), encoding="utf-8")
+        fake_kc = fake_kc.with_suffix(".cmd")
+        fake_kc.write_text('@"%s" "%s" %%*\n' % (sys.executable, script), encoding="utf-8")
+    else:
+        fake_kc.write_text("#!/bin/sh\nif [ \"$2\" = get ]; then cat \"%s\" 2>/dev/null; exit 0; fi\n"
+                           "echo \"$4\" > \"%s\"; echo set\n" % (tmp_path / "engine", tmp_path / "engine"),
+                           encoding="utf-8")
+        fake_kc.chmod(0o755)
     (tmp_path / "engine").write_text("kas\n", encoding="utf-8")
     monkeypatch.setenv("BRAIN_APP_KIROCREW", str(fake_kc))
     return h
@@ -136,6 +187,8 @@ def install_brain_dev(home: Path) -> Path:
     """~/.kiro/agents/brain-dev-crew.json, the agent the app opens its sessions with (E2E-1), as the app's fix writes it:
     brain-kit's crew spec under that name."""
     src = json.loads(CREW_SRC.read_text(encoding="utf-8"))
+    # Windows: Lean's hooks started by the app's Python, as the fix writes them there (crewcheck.windows_lean_commands)
+    src = mod("crewcheck").windows_lean_commands(SimpleNamespace(CREW_HOOK=".kiro/brain/lean-hook.py"), src)
     dst = home / ".kiro" / "agents" / (CREW_AGENT + ".json")
     dst.write_text(json.dumps(dict(src, name=CREW_AGENT), ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return dst

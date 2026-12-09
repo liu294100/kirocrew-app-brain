@@ -237,14 +237,20 @@ class TeamRuntime:
             kc = KiroCrewAdapter(self.loop, self.mgr, common.BrainError)
             self.host = bk.m("bridge.handoff").Bridge(cfg, gl, jira, kc, out=self._out, signer=signer)
             config = os.path.abspath(os.path.expanduser(self.team["bridge_config"]))
+            helper = patrol_mod.Helper(PYTHON_BIN, str(APP_ROOT / "backend" / "core" / "team" / "patrol_reply.py"),
+                                       config, str(bk.root()))
+            try:
+                helper.command("group/project", 1)    # every message's command: refused here, not mid-round
+            except ValueError as exc:
+                raise common.BrainError("MR 巡检和测试环境报错给会话的回复命令写不出来：Python、app 或 bridge.json 的路径里"
+                                        "有命令行放不下的字符（%s）。把它们放到别的路径下再启动团队运行机" % exc) from None
             self.patrol = patrol_mod.Patrol(
                 gl=gl, sessions=kc, kit=self.host.kit, out=self._out,
                 projects=[p["project"] if isinstance(p, dict) else p for p in cfg["projects"]],
                 ledger_path=os.path.join(os.path.dirname(config), "patrol.sqlite"),
                 workspaces=patrol_mod.Workspaces.of(rcfg) if rcfg and rcfg.get("runs_root") and rcfg.get("clone_url")
                 else None,
-                helper=patrol_mod.Helper(PYTHON_BIN, str(APP_ROOT / "backend" / "core" / "team" / "patrol_reply.py"),
-                                         config, str(bk.root())),
+                helper=helper,
                 claims=lambda: sources.held(self), jenkins=Jenkins.of(cfg.get("jenkins"), self.transport),
                 shared=lambda: sources.at_work(self, but=sources.PATROL))
             self.staging = staging_mod.StagingWatch(

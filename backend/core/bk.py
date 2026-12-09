@@ -70,10 +70,16 @@ def default_path() -> str:
     if env:
         return os.path.expanduser(env)
     for c in (str(BUNDLED),) + CANDIDATES:
-        p = os.path.expanduser(c)
+        p = _native(os.path.expanduser(c))
         if os.path.isfile(os.path.join(p, "brainkit", "__init__.py")):
             return p
-    return os.path.expanduser(CANDIDATES[0])
+    return _native(os.path.expanduser(CANDIDATES[0]))
+
+
+def _native(path: str) -> str:
+    """On Windows, ``~/brain-kit`` expanded is ``C:\\Users\\me/brain-kit``: made one path the way Windows writes it,
+    as settings and the page show it."""
+    return os.path.normpath(path) if os.name == "nt" else path
 
 
 def unload() -> None:
@@ -107,6 +113,11 @@ def load(path: str) -> dict[str, Any]:
             sys.modules[PKG] = root
             spec.loader.exec_module(root)  # type: ignore[union-attr]
             _state["version"] = str(getattr(root, "__version__", "") or "") or None
+            if os.name == "nt":       # before any module that does `from .common import run` (bkwin's docstring)
+                from . import bkwin
+                common = importlib.import_module("%s.common" % PKG)
+                bkwin.apply(common)           # before runrec, which imports run from common
+                bkwin.apply(common, importlib.import_module("%s.runrec" % PKG))
             mods = {}
             for name in REQUIRED:
                 mods[name] = importlib.import_module("%s.%s" % (PKG, name))

@@ -1,6 +1,7 @@
 # Brain 交付: brain-kit on Kiro Crew
+Forked from the original project (https://github.com/ai-for-developer/kirocrew-app-brain) and further modified to support our business requirements
 
-**安装（中文）：见 [INSTALL.md](INSTALL.md)。** KiroCrew → Apps → Discover → 齿轮 Sources，添加 `https://github.com/ai-for-developer/kirocrew-app-brain`，分支填 `release`（`scripts/release.sh --push` 生成）。
+**安装（中文）：见 [INSTALL.md](INSTALL.md)。** KiroCrew → Apps → Discover → 齿轮 Sources，添加 `https://gitlab.dev.stx365.com/chief/chief-kirocrew-app-brain.git`，分支填 `master`（`scripts/release.sh --push` 生成）。
 
 A Kiro Crew app for [brain-kit](../brain-kit): claim a requirement, take its documents through the five gates,
 develop it with AI-DLC Lean in a `brain-dev` session, hand it over to the team runner, follow its questions (Q-n on

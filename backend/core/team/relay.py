@@ -710,8 +710,9 @@ def push_orphan(url: str, work: str, name: str, email: str) -> None:
                GIT_COMMITTER_EMAIL=email)
 
     def git(*args: str, stdin: str | None = None) -> str:
-        return subprocess.run([GIT_BIN, "-C", work, *args], input=stdin, text=True, encoding="utf-8",
-                              errors="replace", capture_output=True, check=True, env=env).stdout.strip()
+        # stdin as bytes: text mode writes \r\n on Windows, and mktree would name the file "README.md\r"
+        return subprocess.run([GIT_BIN, "-C", work, *args], input=None if stdin is None else stdin.encode("utf-8"),
+                              capture_output=True, check=True, env=env).stdout.decode("utf-8", "replace").strip()
     blob = git("hash-object", "-w", "--stdin", stdin=README)
     tree = git("mktree", stdin="100644 blob %s\tREADME.md\n" % blob)
     commit = git("commit-tree", tree, "-m", "团队状态的分支 %s" % snapshot.SKIP_CI)

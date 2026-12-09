@@ -253,7 +253,7 @@ def install(top: str, kit: dict[str, str], branch: str, work_root: str, records:
 
     step("install", "running")
     args = ["install", wt, "--prefix", kit["req_prefix"]] + (["--team", kit["team"]] if kit["team"] else [])
-    p = run_quiet(brain_cmd() + args, wt, INSTALL_TIMEOUT_S, brain_env())
+    p = run_quiet(brain_cmd() + args, wt, INSTALL_TIMEOUT_S, tokens.brain_env(brain_env()))
     res["output"] = tail(p)
     if p.returncode != 0 or not os.path.isfile(os.path.join(wt, KIT)):
         _drop(top, wt, branch, sha)
@@ -290,7 +290,7 @@ def install(top: str, kit: dict[str, str], branch: str, work_root: str, records:
     step("kit", "ok", kit_line(kit))
 
     step("doctor", "running")
-    p = run_quiet(brain_cmd() + ["doctor", "--offline"], wt, DOCTOR_TIMEOUT_S, brain_env())
+    p = run_quiet(brain_cmd() + ["doctor", "--offline"], wt, DOCTOR_TIMEOUT_S, tokens.brain_env(brain_env()))
     rows = doctor_rows(p.stdout)
     res["doctor"] = {"ran": True, "rows": rows, "output": tail(p, 8000)}
     fails = sum(1 for r in rows if r["level"] == "FAIL")
@@ -410,7 +410,7 @@ def upgrade(top: str, branch: str, work_root: str, records: Records, step: Calla
     step("branch", "ok", "%s，从%s（%s）建的，在 %s" % (branch, ref_word(ref), sha[:8], wt))
     try:
         step("install", "running")
-        p = run_quiet(brain_cmd() + ["install", wt], wt, INSTALL_TIMEOUT_S, brain_env())
+        p = run_quiet(brain_cmd() + ["install", wt], wt, INSTALL_TIMEOUT_S, tokens.brain_env(brain_env()))
         res["output"] = tail(p)
         wcfg = _kit_of(wt) if p.returncode == 0 else None
         if wcfg is None:
@@ -429,7 +429,7 @@ def upgrade(top: str, branch: str, work_root: str, records: Records, step: Calla
         res["can_open_mr"] = bool(token and origin and base and res["gitlab_project"])
 
         step("doctor", "running")
-        p = run_quiet(brain_cmd() + ["doctor", "--offline"], wt, DOCTOR_TIMEOUT_S, brain_env())
+        p = run_quiet(brain_cmd() + ["doctor", "--offline"], wt, DOCTOR_TIMEOUT_S, tokens.brain_env(brain_env()))
         rows = doctor_rows(p.stdout)
         res["doctor"] = {"ran": True, "rows": rows, "output": tail(p, 8000)}
         fails = sum(1 for r in rows if r["level"] == "FAIL")

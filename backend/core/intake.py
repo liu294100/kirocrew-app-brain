@@ -23,7 +23,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-from . import bk, flowview, lean_view, problems
+from . import bk, flowview, lean_view, problems, tokens
 from .constants import KEY_RE, PYTHON_BIN, SLUG_RE
 from .repo import Repo, parse_branch
 
@@ -51,6 +51,20 @@ MAX_TEXT = 20000
 TEXT_DOC = "需求描述.md"
 START_TIMEOUT_S = 900
 MAX_OUT = 20000
+
+
+def shown_name(name: str) -> str:
+    """A file's name as brain-kit gives it: its path under the folder the person gave, made with os.sep
+    (intake/package.py's relpath), so 需求\\退款需求.md on Windows. Said with '/', as on every other system: a Windows
+    file name cannot hold a backslash, so nothing else in it changes."""
+    return name.replace("\\", "/") if os.name == "nt" else name
+
+
+def shown_finding(line: str) -> str:
+    """One of brain-kit's finding lines with its file's name said as shown_name says it (only the name: the rest may
+    quote the document)."""
+    m = FILE_RE.match(line)
+    return line[:m.start(1)] + shown_name(m.group(1)) + line[m.end(1):] if m else line
 
 
 class IntakeError(Exception):
@@ -244,10 +258,11 @@ def check(repo: Repo, body: dict[str, Any], me: str | None) -> dict[str, Any]:
     raw = [str(x) for x in rep.get("blocking") or []]
     out.update(ok=not raw, package=rep.get("package"), classification=rep.get("classification"),
                segments=int(rep.get("segments") or 0), sources=int(rep.get("sources") or 0),
-               findings=[str(x) for x in rep.get("findings") or []], blocking=[gate_text(x, b) for x in raw],
-               blocking_raw=raw,
-               refused=[{"id": str(r.get("id")), "name": str(r.get("name")), "reason": refused_text(str(r.get("reason"))),
-                         "raw": str(r.get("reason"))} for r in rep.get("refused") or []])
+               findings=[shown_finding(str(x)) for x in rep.get("findings") or []],
+               blocking=[gate_text(x, b) for x in raw], blocking_raw=raw,
+               refused=[{"id": str(r.get("id")), "name": shown_name(str(r.get("name"))),
+                         "reason": refused_text(str(r.get("reason"))), "raw": str(r.get("reason"))}
+                        for r in rep.get("refused") or []])
     out["review"] = review_items(out["findings"])
     out["files"] = file_items(out["findings"], b["business"])
     return out
@@ -271,7 +286,7 @@ def _marked(text: str, cls: str) -> tuple[list[str], str]:
             picked = m.group("c")
             continue
         m = re.match(r"^(?:D\d+ )?(?P<f>.+?)(?:=(?P<c>[a-z]+))?$", part)
-        files.append("%s 标着%s" % (m.group("f"), CLASS_ZH.get(m.group("c") or cls, m.group("c") or cls)))
+        files.append("%s 标着%s" % (shown_name(m.group("f")), CLASS_ZH.get(m.group("c") or cls, m.group("c") or cls)))
     return files, picked
 
 
@@ -296,7 +311,7 @@ def _taken_none(listed: str) -> str:
     out = []
     for part in [x.strip() for x in listed.split("；") if x.strip()]:
         m = re.match(r"^(?:D\d+ )?(?P<n>.+?)（(?P<r>.*)）$", part)
-        out.append("%s（%s）" % (m.group("n"), refused_text(m.group("r"))) if m else part)
+        out.append("%s（%s）" % (shown_name(m.group("n")), refused_text(m.group("r"))) if m else part)
     return "没有一个文件收得进来，这次没有材料可交：%s。按原因改好再交" % "；".join(out)
 
 
@@ -314,7 +329,7 @@ GATE_ZH += [(re.compile(rx), fn) for rx, fn in (
     (r"^门 3：找到商业敏感内容 (?P<s>.*?)，请选 --business",
      lambda g, b: "第 3 关：找到%s：在第 3 关选「原样保留」或「换成占位符」；不想交的文件写进「不收这些文件」" % _kinds(g["s"])),
     (r"^门 5：(?P<f>.+?) 里有私钥或云访问密钥",
-     lambda g, b: "第 5 关：%s 里有私钥或云访问密钥，整份不收：先从文档里删掉，再换一把新密钥" % g["f"]),
+     lambda g, b: "第 5 关：%s 里有私钥或云访问密钥，整份不收：先从文档里删掉，再换一把新密钥" % shown_name(g["f"])),
     (r"^门 1：确认你是作者", lambda g, b: "第 1 关：勾上「我是作者，或已取得作者同意」"),
     # brain-kit 2340f88: a set where no file can be taken stops instead of writing an empty package
     (r"^没有一个文件收得进来，不写材料包：(?P<l>.+?)。请按原因改好再交。?$", lambda g, b: _taken_none(g["l"])),
@@ -370,7 +385,7 @@ def file_items(findings: list[str], business: str) -> list[dict[str, Any]]:
         if not m:
             continue
         rest = m.group("rest")
-        f = {"id": m.group("id"), "name": m.group("name"), "items": [], "review": "", "refused": ""}
+        f = {"id": m.group("id"), "name": shown_name(m.group("name")), "items": [], "review": "", "refused": ""}
         if rest.startswith("没收——"):
             f["refused"] = refused_text(rest[len("没收——"):])
             out.append(f)
@@ -403,7 +418,7 @@ def review_items(findings: list[str]) -> list[str]:
         m = REVIEW_RE.search(line)
         if m:
             f = FILE_RE.match(line)
-            out.append(("%s：" % f.group(1) if f else "") + m.group(0))
+            out.append(("%s：" % shown_name(f.group(1)) if f else "") + m.group(0))
     return out
 
 
@@ -417,6 +432,11 @@ def _worktree_for(repo: Repo, work_root: str, slug: str) -> Path:
 
 
 def brain_cmd() -> list[str]:
+    """``bin/brain`` as a command; on Windows through brain_win.py (its stop file, bkwin's run, Lean installed without
+    bash), in Python's UTF-8 mode."""
+    if os.name == "nt":
+        return [PYTHON_BIN, "-X", "utf8", "-I", str(Path(__file__).resolve().parent / "brain_win.py"),
+                str(bk.root())]
     return [PYTHON_BIN, "-I", str(bk.root() / "bin" / "brain")]
 
 
@@ -431,6 +451,7 @@ def _brain_start(repo: Repo, b: dict[str, Any], wt: Path) -> tuple[int, str]:
         args.append("--fast")
     env = dict(os.environ)
     env.update({"GIT_TERMINAL_PROMPT": "0", "PYTHONIOENCODING": "utf-8"})
+    env = tokens.brain_env(env)
     with documents(b) as docs:
         if docs:
             args += ["--classification", b["classification"], "--consent"]
@@ -462,8 +483,9 @@ def start(repo: Repo, body: dict[str, Any], work_root: str, *, local_only: bool 
     wt = _worktree_for(repo, work_root, b["slug"])
     wt.parent.mkdir(parents=True, exist_ok=True)
     d = b["base_branch"] or repo.cfg["default_branch"]
-    base = next((r for r in ("refs/remotes/origin/" + d, "refs/heads/" + d)
-                 if repo.git.ok("rev-parse", "-q", "--verify", r + "^{commit}")), "")
+    # an explicit base branch must exist; without one, keep the default branch's fallback to HEAD
+    cands = ("refs/remotes/origin/" + d, "refs/heads/" + d) + (() if b["base_branch"] else ("HEAD",))
+    base = next((r for r in cands if repo.git.ok("rev-parse", "-q", "--verify", r + "^{commit}")), "")
     if not base:
         raise IntakeError("找不到基线分支 %s：先从远端取最新，或换一个分支" % d)
     p = repo.git.run("worktree", "add", "-q", "--detach", str(wt), base, timeout=120)

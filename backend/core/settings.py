@@ -30,6 +30,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+import time
 from pathlib import Path
 from typing import Any
 
@@ -74,9 +75,23 @@ def save(path: Path, settings: dict[str, Any]) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".settings.")
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        json.dump(settings, fh, ensure_ascii=False, indent=2)
-    os.replace(tmp, path)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(settings, fh, ensure_ascii=False, indent=2)
+        for wait in (0.05, 0.1, 0.2, 0.4, 0.8, None):
+            try:
+                os.replace(tmp, path)
+                break
+            except PermissionError:
+                # Windows: another save replacing it, or a reader holding it open, at this moment (a sharing
+                # violation, not a lasting one); POSIX never gets here for that
+                if os.name != "nt" or wait is None:
+                    raise
+                time.sleep(wait)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
 
 
 def _path(v: Any) -> str:

@@ -34,6 +34,15 @@ JENKINS_BASE = "https://jenkins.example.com"
 JENKINS_ROOT_URL = "http://jenkins:8080"
 
 
+def sent(helper: str, workspace: str, tail: str) -> str:
+    """The reply command a patrol or staging message gives for *tail* (``--note``, ``--discussion <讨论号>``, …):
+    the text on stdin (``-``); on Windows from the UTF-8 file next to the workspace (patrol.replying)."""
+    import os
+    if os.name != "nt":
+        return "%s %s -" % (helper, tail)
+    return "%s --text-file %s-reply.txt %s" % (helper, os.path.normpath(workspace), tail)
+
+
 def note(n: int) -> bytes:
     """Console note *n* as a Jenkins build's log keeps it (ConsoleNote.encode): ESC[8mha:, the base64 of its MAC, its
     length first and negative (the "////4" every note starts with, as measured), and of its gzipped object, then ESC[0m.

@@ -27,12 +27,14 @@ import json
 import os
 import re
 import subprocess
+import tempfile
 import threading
 import time
+import uuid
 from pathlib import Path
 from typing import Any, Callable
 
-from . import importer, problems, process as process_utils
+from . import importer, problems, process as process_utils, tokens
 from .constants import KEY_RE
 
 FAMILY_TTL_S = 60.0
@@ -67,29 +69,41 @@ def run_brain(args: list[str], cwd: str, timeout: float, hold: int | None = None
     the network without a prompt (importer.quiet_env). At *timeout* it gets SIGINT first (brain-kit gives back a claim
     it took, a half-made worktree), then SIGKILL; exit 124. *hold*: an open file brain keeps until it exits (a lock
     that outlives this app, handover.guard); *on_start*: told brain's pid once it runs."""
-    env = importer.quiet_env(cwd)
+    env = tokens.brain_env(importer.quiet_env(cwd))   # Windows: the ACL-checked GitLab token brain-kit cannot read
     env.pop("AIDLC_LEAN_TEAM", None)       # brain-kit refuses a child start when it is set (it overrides the team)
     from .intake import brain_cmd
     cmd = brain_cmd() + list(args)
+    stop_file = None
+    if os.name == "nt":
+        # brain_win.py stops brain as at Ctrl-C once this file exists (process.interrupt_group): no console needed
+        stop_file = os.path.join(tempfile.gettempdir(), "brain-app-stop-%s" % uuid.uuid4().hex)
+        env[process_utils.STOP_FILE_ENV] = stop_file
     try:
-        p = subprocess.Popen(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                             stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
-                             **process_utils.group_kwargs(hold))
-    except OSError as exc:
-        return subprocess.CompletedProcess(cmd, 127, "", "跑不了 brain：%s" % exc)
-    if on_start is not None:
-        on_start(p.pid)
-    try:
-        out, err = p.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        process_utils.interrupt_group(p)
         try:
-            out, err = p.communicate(timeout=15)
+            p = subprocess.Popen(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                 stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
+                                 **process_utils.group_kwargs(hold))
+        except OSError as exc:
+            return subprocess.CompletedProcess(cmd, 127, "", "跑不了 brain：%s" % exc)
+        if on_start is not None:
+            on_start(p.pid)
+        try:
+            out, err = p.communicate(timeout=timeout)
         except subprocess.TimeoutExpired:
-            process_utils.kill_group(p)
-            out, err = p.communicate()
-        return subprocess.CompletedProcess(cmd, 124, out or "", (err or "") + "\n（超过 %d 秒，停掉了）" % timeout)
-    return subprocess.CompletedProcess(cmd, p.returncode, out or "", err or "")
+            process_utils.interrupt_group(p, stop_file)
+            try:
+                out, err = p.communicate(timeout=15)
+            except subprocess.TimeoutExpired:
+                process_utils.kill_group(p)
+                out, err = p.communicate()
+            return subprocess.CompletedProcess(cmd, 124, out or "", (err or "") + "\n（超过 %d 秒，停掉了）" % timeout)
+        return subprocess.CompletedProcess(cmd, p.returncode, out or "", err or "")
+    finally:
+        if stop_file:
+            try:
+                os.unlink(stop_file)
+            except OSError:
+                pass
 
 
 def output(p: subprocess.CompletedProcess) -> str:

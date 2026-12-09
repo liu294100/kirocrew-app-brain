@@ -3,9 +3,13 @@
 import asyncio
 import itertools
 import logging
+import os
 from types import SimpleNamespace
 
+import pytest
+
 from appkit import FakeGateway, GatewayError, mod
+from backend.core import filelock
 
 sessions = mod("sessions")
 
@@ -24,6 +28,21 @@ async def settle(mgr, gw, key, polls=3):
         await mgr.poll()
 
 
+def test_folder_allocation_lock_times_out_when_another_process_holds_it(tmp_path, monkeypatch):
+    async def go():
+        _, mgr = make(tmp_path)
+        monkeypatch.setattr(sessions, "FOLDER_LOCK_WAIT_S", 0.01)
+        lock = tmp_path / ".folders.lock"
+        with open(lock, "a+b") as other:
+            assert filelock.try_lock(other)
+            with pytest.raises(TimeoutError, match="另一个 Brain 进程"):
+                async with mgr._folders_held():
+                    raise AssertionError("the held lock must not be acquired")
+            filelock.unlock(other)
+
+    asyncio.run(go())
+
+
 def test_a_role_session_is_opened_in_the_run_folder_sent_its_task_and_read_back(tmp_path):
     async def go():
         gw, mgr = make(tmp_path)
@@ -36,7 +55,7 @@ def test_a_role_session_is_opened_in_the_run_folder_sent_its_task_and_read_back(
         await asyncio.sleep(0)
         await asyncio.gather(*mgr._tasks)
         key = info.slot
-        assert gw.slot_rows[key]["trust"] and gw.slot_rows[key]["project"].endswith("/wt/catalog")
+        assert gw.slot_rows[key]["trust"] and gw.slot_rows[key]["project"].endswith(os.path.join("wt", "catalog"))
         assert [c[1] for c in gw.calls if c[0] == "folder"] == [sessions.ROOT_FOLDER, "网上小店 · r1"]
         await settle(mgr, gw, key)
         f = sessions.agent_fields(mgr.get(info.id))

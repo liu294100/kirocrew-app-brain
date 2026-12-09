@@ -46,7 +46,8 @@ from typing import Any
 
 from . import bk
 from . import problems as P
-from .constants import LOCAL_AGENT, OLD_AGENT, kirocrew_bin
+from . import process as process_utils
+from .constants import LOCAL_AGENT, OLD_AGENT, PYTHON_BIN, kirocrew_bin, windows_store_alias
 
 NEEDS = ("CREW_HOOK", "CREW_EVENTS", "agent_hook_commands", "missing_lean_hooks", "add_lean_hooks",
          "runner_kit_problems")
@@ -147,6 +148,69 @@ def _write_in_place(path: str, spec: dict[str, Any]) -> None:
         raise
 
 
+def _first_word(command: str) -> str:
+    """The program of a cmd.exe command line: a quoted first word without its quotes, else up to the first space."""
+    s = command.lstrip()
+    if s.startswith('"'):
+        end = s.find('"', 1)
+        return s[1:end] if end > 0 else ""
+    return s.split(None, 1)[0] if s else ""
+
+
+def _python_runs(word: str) -> bool:
+    """Windows: *word* is a Python cmd.exe starts as written: an absolute path to a file that exists, not one of the
+    Microsoft Store's app execution aliases (…\\WindowsApps\\python3.exe opens the Store, or fails)."""
+    return os.path.isabs(word) and os.path.isfile(word) and not windows_store_alias(word)
+
+
+def windows_unstartable(cli: Any, spec: dict[str, Any]) -> list[tuple[str, str]]:
+    """[(trigger, Lean event)] of Lean's hooks in *spec* whose program cannot start on this Windows machine (brain-kit
+    writes ``python3 .kiro/brain/lean-hook.py <event>``). KiroCrew runs a spec hook there through cmd.exe and lets
+    the tool call through when the hook cannot start (only exit 2 blocks), so such a hook gates nothing. [] off
+    Windows: brain-kit's own check (missing_lean_hooks) is all there is."""
+    if os.name != "nt":
+        return []
+    hooks = cli.agent_hooks(spec) if hasattr(cli, "agent_hooks") else [
+        (t, c, None) for t, cmds in cli.agent_hook_commands(spec).items() for c in cmds]
+    out = []
+    for t, ev in cli.CREW_EVENTS:
+        cmds = [c for tt, c, _ in hooks if tt == t and cli.CREW_HOOK in c and ev in c]
+        if cmds and not any(_python_runs(_first_word(c)) for c in cmds):
+            out.append((t, ev))
+    return out
+
+
+def windows_lean_commands(cli: Any, spec: dict[str, Any]) -> dict[str, Any]:
+    """*spec* with each of Lean's hook commands started by this app's Python (PYTHON_BIN, quoted for cmd.exe) in place
+    of whatever program brain-kit wrote: ``"C:\\...\\python.exe" .kiro/brain/lean-hook.py PreToolUse``. The words from
+    the adapter on stay as they are; other tools' hooks are not touched. Unchanged off Windows."""
+    if os.name != "nt":
+        return spec
+
+    def fixed(command: Any) -> Any:
+        if not isinstance(command, str) or cli.CREW_HOOK not in command:
+            return command
+        try:
+            python = process_utils.cmd_join([PYTHON_BIN])
+        except ValueError as exc:
+            raise RuntimeError("app 的 Python 路径放不进 cmd.exe 的命令行（%s）：%s。把 Python 装到不含 %% 或 ! 的路径下"
+                               % (exc, PYTHON_BIN)) from None
+        return "%s %s" % (python, command[command.index(cli.CREW_HOOK):])
+
+    spec = json.loads(json.dumps(spec))
+    hooks = spec.get("hooks")
+    entries = hooks if isinstance(hooks, list) else [
+        h for v in hooks.values() if isinstance(v, list) for h in v] if isinstance(hooks, dict) else []
+    for h in entries:
+        if not isinstance(h, dict):
+            continue
+        if isinstance(h.get("action"), dict) and "command" in h["action"]:
+            h["action"]["command"] = fixed(h["action"]["command"])
+        if "command" in h:
+            h["command"] = fixed(h["command"])
+    return spec
+
+
 def crew_agent() -> str:
     """The agent of the sessions the app opens: brain-kit's cli.CREW_AGENT, else LOCAL_AGENT (an older brain-kit)."""
     return str(getattr(bk.m("cli"), "CREW_AGENT", "") or LOCAL_AGENT) if bk.ok() else LOCAL_AGENT
@@ -173,9 +237,9 @@ def project_agent(path: str, name: str) -> str | None:
         if not got:
             return None
         got = str(got)
-        return os.path.relpath(got, path) if os.path.isabs(got) else got
+        return (os.path.relpath(got, path) if os.path.isabs(got) else got).replace(os.sep, "/")   # a repo path: / as git
     for ext in (".json", ".md"):
-        rel = os.path.join(".kiro", "agents", name + ext)
+        rel = ".kiro/agents/" + name + ext
         if os.path.isfile(os.path.join(path, rel)):
             return rel
     return None
@@ -202,10 +266,14 @@ def checks(repo_paths: list[str], team_paths: Any = None) -> dict[str, Any]:
             rows.append(_unreadable_row(why))
         else:
             missing = cli.missing_lean_hooks(spec)
+            broken = windows_unstartable(cli, spec)
             if missing:
                 rows.append(P.agent_lacks(missing))
                 fix["agent"] = True
-            else:
+            if broken:
+                rows.append(P.agent_python(broken, PYTHON_BIN))
+                fix["agent"] = True
+            if not missing and not broken:
                 others = sum(1 for cmds in cli.agent_hook_commands(spec).values() for c in cmds
                              if cli.CREW_HOOK not in c)
                 rows.append(P.agent_ok(others))
@@ -325,6 +393,11 @@ def not_ready(rows: list[dict[str, Any]]) -> str:
 
 
 def fix_agent() -> str:
+    if os.name == "nt" and not _python_runs(PYTHON_BIN):
+        # the hooks would start with a Python that does not run either, and be flagged again right after the fix
+        raise RuntimeError("没改：这台 Windows 上找不到能用的 Python（现在是 %s：不是一个存在的 python.exe 的完整路径，或者是"
+                           " Microsoft Store 的别名）。从 python.org 装 Python 3（勾上 py 启动器），或者把环境变量 "
+                           "BRAIN_APP_PYTHON 设成 python.exe 的完整路径，重启 KiroCrew 后再点一次" % PYTHON_BIN)
     cli = bk.m("cli")
     path, name = agent_path(), crew_agent()
     if not os.path.exists(path):
@@ -332,23 +405,26 @@ def fix_agent() -> str:
             spec = json.load(f)
         spec["name"] = name          # an older brain-kit ships it as brain-dev
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        bk.m("common").write_json(path, spec)
+        bk.m("common").write_json(path, windows_lean_commands(cli, spec))
         return "装好了 %s（brain-kit 带的那一份）。新开的会话才会用上它。" % name
     spec, why = _load(path)
     if spec is None:
         raise RuntimeError(_unreadable(why))
     missing = cli.missing_lean_hooks(spec)
-    if not missing:
+    broken = windows_unstartable(cli, spec)
+    if not missing and not broken:
         return AGENT_OK + "：什么都没改"
     stamp = time.strftime("%Y%m%d-%H%M%S")
     bak, n = "%s.bak-%s" % (path, stamp), 1
     while os.path.exists(bak):
         bak, n = "%s.bak-%s-%d" % (path, stamp, n), n + 1
     shutil.copy2(path, bak)
-    _write_in_place(path, cli.add_lean_hooks(spec, missing))
+    _write_in_place(path, windows_lean_commands(cli, cli.add_lean_hooks(spec, missing) if missing else spec))
     # the answer has no 细节: the backup's name (to put the old one back) stays after the words
-    return ("给 %s 的设置补上了 Lean 的拦截：%s。别的都没动；改之前的那份留作备份：%s。新开的会话才会用上。"
-            % (name, P.trigger_names(missing), os.path.basename(bak)))
+    did = (["补上了 Lean 的拦截：%s" % P.trigger_names(missing)] if missing else []) + (
+        ["把 Lean 的拦截改成用 %s 运行：%s" % (PYTHON_BIN, P.trigger_names(broken))] if broken else [])
+    return ("给 %s 的设置%s。别的都没动；改之前的那份留作备份：%s。新开的会话才会用上。"
+            % (name, "，".join(did), os.path.basename(bak)))
 
 
 def fix_engine() -> str:

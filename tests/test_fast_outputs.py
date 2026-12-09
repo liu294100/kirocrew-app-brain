@@ -13,7 +13,7 @@ def commit(wt, files, subject):
     for path, text in files.items():
         p = wt / path
         p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(text, encoding="utf-8")
+        p.write_bytes(text.encode("utf-8"))      # LF as written, on Windows too
     lean(wt, "verify")
     sh("git", "-C", wt, "add", "-A")
     sh("git", "-C", wt, "commit", "-qm", subject)

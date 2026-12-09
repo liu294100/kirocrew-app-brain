@@ -92,6 +92,9 @@ class Git:
         return out
 
     def worktrees(self, *, strict: bool = False) -> list[dict[str, Any]]:
+        """git's worktree list. Git for Windows writes a path there with '/' (C:/Users/...); it is made the Windows
+        form, the one every other path of the app has (settings, the work root, KiroCrew's project folder), so they
+        compare equal."""
         out, cur = [], {}
         for line in self._listed(strict, "worktree", "list", "--porcelain").splitlines() + [""]:
             if not line:
@@ -99,7 +102,7 @@ class Git:
                     out.append(cur)
                 cur = {}
             elif line.startswith("worktree "):
-                cur["path"] = line[9:]
+                cur["path"] = os.path.normpath(line[9:]) if os.name == "nt" else line[9:]
             elif line.startswith("HEAD "):
                 cur["head"] = line[5:]
             elif line.startswith("branch "):

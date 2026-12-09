@@ -32,7 +32,7 @@ import urllib.request
 from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Mapping, NamedTuple
 
-from .. import bk
+from .. import bk, secure
 
 # one /job/<name> or more (folders, multibranch), then the build's number: what a Jenkins build's address holds
 BUILD_RE = re.compile(r"((?:/job/[^/]+)+)/(\d+)(?:/|$)")
@@ -71,6 +71,20 @@ def refused(status: int, user: str) -> str:
     if status == 404:
         return "Jenkins 上找不到这个构建（HTTP 404）：只读用户没有它的 Job/Read，或者构建删掉了，或者 bridge.json 的 jenkins.base 不对"
     return "Jenkins 出错了（HTTP %d）" % status
+
+
+READABLE = ("Jenkins 的 token 别人也能读：先 chmod 600 %s" if os.name != "nt" else
+            "Jenkins 的 token 别人也能读：%s 只能留给运行机的用户（和 SYSTEM、Administrators）读")
+
+
+def private_file(path: str) -> bool:
+    """Whether only its owner may read *path* (OSError when it is not there). Windows: its ACL, as secure.is_private
+    reads it, since st_mode there always has the group and other bits set and says nothing of who may read the file
+    (the mode check alone refused every token file). POSIX: its mode, as before."""
+    st = os.stat(path)
+    if os.name == "nt":
+        return secure.is_private(path)
+    return not st.st_mode & 0o077
 
 
 def urllib_fetch(method: str, url: str, headers: Mapping[str, str], cap: int,
@@ -118,8 +132,8 @@ class Jenkins:
             return cls(base, why="", transport=transport)
         path = os.path.expanduser(path)
         try:
-            if os.stat(path).st_mode & 0o077:
-                return cls(base, user, why="Jenkins 的 token 别人也能读：先 chmod 600 %s" % path)
+            if not private_file(path):
+                return cls(base, user, why=READABLE % path)
             with open(path, encoding="utf-8") as fh:
                 token = fh.read().strip()
         except (OSError, ValueError):

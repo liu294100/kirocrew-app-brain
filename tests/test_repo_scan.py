@@ -3,7 +3,7 @@ first step is a scan, and its three git calls per repo were most of /status (a r
 
 import pytest
 
-from appkit import commit_file, mod
+from appkit import commit_file, git_shim, mod
 from brainfix import brain, make_project, make_service, needs_brainkit, sh, start_in_worktree
 
 pytestmark = needs_brainkit
@@ -11,10 +11,7 @@ pytestmark = needs_brainkit
 
 def logged_git(tmp_path, monkeypatch):
     log = tmp_path / "git-calls"
-    shim = tmp_path / "gitbin" / "git"
-    shim.parent.mkdir()
-    shim.write_text("#!/bin/sh\necho \"$*\" >> '%s'\nexec '%s' \"$@\"\n" % (log, mod("repo").GIT_BIN), encoding="utf-8")
-    shim.chmod(0o755)
+    shim = git_shim(tmp_path / "gitbin" / "git", log, mod("repo").GIT_BIN)
     monkeypatch.setattr(mod("repo"), "GIT_BIN", str(shim))
     return lambda: len(log.read_text().splitlines()) if log.exists() else 0
 
@@ -70,11 +67,11 @@ def failing_once(tmp_path, monkeypatch):
     the way a call that times out under load does."""
     flags = tmp_path / "fail-next"
     flags.mkdir()
-    shim = tmp_path / "failbin" / "git"
-    shim.parent.mkdir()
-    shim.write_text('#!/bin/sh\nif [ -f "%s/$3" ]; then rm -f "%s/$3"; exit 128; fi\nexec \'%s\' "$@"\n'
-                    % (flags, flags, mod("repo").GIT_BIN), encoding="utf-8")
-    shim.chmod(0o755)
+    shim = git_shim(tmp_path / "failbin" / "git", None, mod("repo").GIT_BIN,
+                    fail_sh='if [ -f "%s/$3" ]; then rm -f "%s/$3"; exit 128; fi' % (flags, flags),
+                    fail_py="f = os.path.join(%r, args[2] if len(args) > 2 else '')\nif os.path.isfile(f):\n"
+                            "    os.remove(f)\n    sys.exit(128)"
+                    % str(flags))
     monkeypatch.setattr(mod("repo"), "GIT_BIN", str(shim))
     return lambda verb: (flags / verb).write_text("1")
 

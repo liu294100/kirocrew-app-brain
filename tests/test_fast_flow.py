@@ -3,10 +3,11 @@ is told it opens no Lean intent, its row follows its commits and its `lean verif
 pushed like a Lean checkpoint, 开审查会话 is refused, and a risk path sends it to 转完整流程."""
 
 import json
+import os
 
 import pytest
 
-from appkit import mod, sh
+from appkit import PASS_CHECK, mod, sh
 from brainfix import FakeGateway, install_brain_dev, lean, make_project, make_service, needs_brainkit, run
 
 pytestmark = needs_brainkit
@@ -20,7 +21,7 @@ START = {"repo": "r1", "slug": "coupon", "title": "订单优惠码", "docs": [],
 def project(tmp_path, risk=None):
     repo = make_project(tmp_path, origin=True, kit=GITLAB)
     lean_json = repo / "aidlc-docs" / "lean.json"
-    lean_json.write_text(json.dumps(dict(json.loads(lean_json.read_text()), checks=["python3 -c pass"]), indent=2),
+    lean_json.write_text(json.dumps(dict(json.loads(lean_json.read_text()), checks=[PASS_CHECK]), indent=2),
                          encoding="utf-8")
     if risk:
         (repo / "gates").mkdir(exist_ok=True)
@@ -110,7 +111,8 @@ def test_a_fast_run_goes_from_its_start_to_open_mr(tmp_path, home):
     assert board["phases"] == board["nodes"] == board["runs"] == board["relays"] == board["lean_steps"] == []
     assert tip[:12] in [b["sha"] for b in board["belt"] if b["kind"] == "commit"]
     cells = {c["id"]: c for c in board["checks"]["cells"]}
-    assert cells["verify-python3-1"]["status"] == "pass" and cells["ci"]["status"] == "skip"
+    check = "verify-%s-1" % ("python" if os.name == "nt" else "python3")      # PASS_CHECK's program, by its name
+    assert cells[check]["status"] == "pass" and cells["ci"]["status"] == "skip"
     assert (cells["risk"]["group"], cells["risk"]["status"]) == ("risk", "pass")
     assert not [c for c in board["checks"]["cells"] if c["group"] in ("gate", "handover")]
     assert board["accept"]["state"] == "not_yet" and board["row"]["flow"]["id"] == "fast"

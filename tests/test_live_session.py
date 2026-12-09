@@ -6,8 +6,10 @@ not go in, is the requirement's session too: one session per worktree, and only 
 import asyncio
 
 from appkit import mod
-from brainfix import make_service, run
-from test_todo_answer import setup
+from brainfix import make_service, needs_brainkit, run
+from test_todo_answer import setup as setup_requirement
+
+pytestmark = needs_brainkit
 
 SM = mod("sessions")
 AppError = mod("httpkit").AppError
@@ -18,7 +20,7 @@ def stops(gw):
 
 
 def test_reopen_with_a_review_session_open_replaces_the_dev_session_not_the_review(tmp_path, home):
-    repo, wt, line, gw = setup(tmp_path, home)
+    repo, wt, line, gw = setup_requirement(tmp_path, home)
     svc = make_service(tmp_path, [repo], gw=gw)
 
     async def go():
@@ -42,7 +44,7 @@ def test_reopen_with_a_review_session_open_replaces_the_dev_session_not_the_revi
 
 
 def test_reopen_after_the_newest_session_was_deleted_in_kirocrew_opens_a_new_one(tmp_path, home):
-    repo, wt, line, gw = setup(tmp_path, home)
+    repo, wt, line, gw = setup_requirement(tmp_path, home)
     svc = make_service(tmp_path, [repo], gw=gw)
 
     async def go():
@@ -71,7 +73,7 @@ def test_reopen_after_the_newest_session_was_deleted_in_kirocrew_opens_a_new_one
 
 
 def test_after_a_reopen_whose_first_message_failed_the_next_reopen_opens_one(tmp_path, home):
-    repo, wt, line, gw = setup(tmp_path, home)
+    repo, wt, line, gw = setup_requirement(tmp_path, home)
     svc = make_service(tmp_path, [repo], gw=gw)
 
     async def go():
@@ -104,7 +106,7 @@ def test_after_a_reopen_whose_first_message_failed_the_next_reopen_opens_one(tmp
 def test_a_second_reopen_from_the_page_that_still_shows_the_old_session_replaces_the_failed_one(tmp_path, home):
     """The page asked to replace s1, the new session's first message failed, and the page has not read again: the next
     重开 (still naming s1) opens one; a session whose first message failed is never the answer to the same click."""
-    repo, wt, line, gw = setup(tmp_path, home)
+    repo, wt, line, gw = setup_requirement(tmp_path, home)
     svc = make_service(tmp_path, [repo], gw=gw)
 
     async def go():
@@ -130,7 +132,7 @@ def test_a_second_reopen_from_the_page_that_still_shows_the_old_session_replaces
 
 def test_two_open_clicks_at_once_while_kirocrew_is_slow_open_one_session(tmp_path, home):
     """Two tabs, or 开会话 and the question card's, while KiroCrew takes a moment to take the first message."""
-    repo, wt, line, gw = setup(tmp_path, home)
+    repo, wt, line, gw = setup_requirement(tmp_path, home)
     real_send = gw.send
 
     async def slow_send(key, message, send_id):
@@ -154,7 +156,7 @@ def test_two_open_clicks_at_once_while_kirocrew_is_slow_open_one_session(tmp_pat
 def test_open_after_a_failed_first_message_returns_that_session_and_says_so(tmp_path, home):
     """The first message failed (502); the person then typed in that session in KiroCrew. 开会话 again opens no second
     session in the worktree: it hands that one back and says its first message did not go in."""
-    repo, wt, line, gw = setup(tmp_path, home)
+    repo, wt, line, gw = setup_requirement(tmp_path, home)
     svc = make_service(tmp_path, [repo], gw=gw)
 
     async def go():

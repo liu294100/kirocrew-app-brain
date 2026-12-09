@@ -454,7 +454,7 @@ MARK = "每周一早上给商户发上周的结算周报"
 
 
 def files_holding(root, words):
-    return sorted(str(p.relative_to(root)) for p in root.rglob("*")
+    return sorted(p.relative_to(root).as_posix() for p in root.rglob("*")
                   if p.is_file() and not p.is_symlink() and words.encode("utf-8") in p.read_bytes())
 
 

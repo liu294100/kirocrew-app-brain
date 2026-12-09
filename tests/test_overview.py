@@ -365,10 +365,11 @@ def filed_for_anyone(repo, key, title):
     """A claim filed for others by alice (owner null, as brain split files a small requirement), pushed: claim.json in
     a commit of its own, as brain-kit's claims write one."""
     doc = {"schema": 1, "key": key, "owner": None, "title": title, "created_at": "2026-11-20T08:00:00Z", "filed_by": "alice"}
-    blob = subprocess.run(["git", "-C", str(repo), "hash-object", "-w", "--stdin"], input=json.dumps(doc) + "\n",
-                          text=True, capture_output=True, check=True).stdout.strip()
-    tree = subprocess.run(["git", "-C", str(repo), "mktree"], input="100644 blob %s\tclaim.json\n" % blob, text=True,
-                          capture_output=True, check=True).stdout.strip()
+    # bytes in: text mode writes "\r\n" on Windows, and mktree would name the file "claim.json\r"
+    blob = subprocess.run(["git", "-C", str(repo), "hash-object", "-w", "--stdin"],
+                          input=(json.dumps(doc) + "\n").encode(), capture_output=True, check=True).stdout.decode().strip()
+    tree = subprocess.run(["git", "-C", str(repo), "mktree"], input=("100644 blob %s\tclaim.json\n" % blob).encode(),
+                          capture_output=True, check=True).stdout.decode().strip()
     c = sh("git", "-C", repo, "commit-tree", tree, "-m", "file %s by alice (unclaimed)" % key).stdout.strip()
     sh("git", "-C", repo, "push", "-q", "origin", "%s:refs/heads/claim/%s" % (c, key))
 

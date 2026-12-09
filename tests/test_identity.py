@@ -16,7 +16,7 @@ from types import SimpleNamespace
 import pytest
 
 import brainfix
-from appkit import BRAINKIT, mod, sh
+from appkit import BRAINKIT, git_shim, mod, sh
 from brainfix import brain, make_project, make_service, needs_brainkit, person, run, start_in_worktree
 from http_fakes import AppRoute, FakeWeb, call
 from test_progress import checkpoint, on_origin, rows_of, tick
@@ -240,9 +240,7 @@ def test_the_name_is_read_from_git_once_until_a_git_config_file_changes(tmp_path
     repo = project(tmp_path)
     sh("git", "-C", repo, "config", "brain.user", "alice")
     log = tmp_path / "git-calls"
-    wrap = tmp_path / "bin" / "git-logged"
-    wrap.write_text("#!/bin/sh\necho \"$*\" >> '%s'\nexec '%s' \"$@\"\n" % (log, mod("repo").GIT_BIN), encoding="utf-8")
-    wrap.chmod(0o755)
+    wrap = git_shim(tmp_path / "bin" / "git-logged", log, mod("repo").GIT_BIN)
     monkeypatch.setattr(mod("repo"), "GIT_BIN", str(wrap))
     reads = lambda: sum(line.split()[2:3] == ["config"] for line in log.read_text().splitlines()) if log.exists() else 0  # noqa: E731
     name = lambda: identity.of(str(repo), "")["name"]  # noqa: E731
@@ -277,7 +275,8 @@ def test_a_name_set_in_a_git_config_file_another_one_names_shows_at_once(tmp_pat
     edit(home / ".gitconfig-brain", "[brain]\n\tuser = bob\n")              # the included file appears
     inc = tmp_path / "work.inc"
     edit(inc, "[brain]\n\tuser = carol\n")
-    edit(home / ".gitconfig", '[includeIf "gitdir:%s/"]\n\tpath = %s\n' % (repo, inc))
+    # '/' in both: git's gitdir: pattern is matched with '/', and a backslash in a config value is an escape
+    edit(home / ".gitconfig", '[includeIf "gitdir:%s/"]\n\tpath = %s\n' % (repo.as_posix(), inc.as_posix()))
     edit(inc, "[brain]\n\tuser = dave1\n")                                    # the same size, edited
     alt = tmp_path / "alt-global"
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(alt))                     # not there yet

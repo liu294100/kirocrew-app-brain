@@ -7,6 +7,7 @@ import itertools
 import json
 import os
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -189,7 +190,7 @@ def git_calls(monkeypatch: Any) -> list[list[str]]:
     class Counted(subprocess.Popen):
         def __init__(self, args: Any, *a: Any, **k: Any) -> None:
             argv = [str(x) for x in (args if isinstance(args, (list, tuple)) else [args])]
-            if os.path.basename(argv[0]) == "git":
+            if os.path.splitext(os.path.basename(argv[0]))[0].lower() == "git":
                 seen.append(argv)
             super().__init__(args, *a, **k)
 
@@ -222,11 +223,16 @@ def no_hooks_env() -> None:
         return
     empty = tempfile.mkdtemp(prefix="brain-test-no-hooks-")
     n = int(os.environ.get("GIT_CONFIG_COUNT") or 0)
-    for i, (k, v) in enumerate((("core.hooksPath", empty), ("maintenance.auto", "false"), ("gc.auto", "0"))):
+    pairs = [("core.hooksPath", empty), ("maintenance.auto", "false"), ("gc.auto", "0")]
+    if os.name == "nt":
+        # Git for Windows' system config sets core.autocrlf=true; the tests' files are LF as on macOS and Linux (what
+        # a CRLF checkout does to Lean's hashes is a known limitation: INSTALL.md, BRAINKIT_REQUESTS.md)
+        pairs.append(("core.autocrlf", "false"))
+    for i, (k, v) in enumerate(pairs):
         os.environ["GIT_CONFIG_KEY_%d" % (n + i)] = k
         os.environ["GIT_CONFIG_VALUE_%d" % (n + i)] = v
         NO_HOOKS_KEYS.extend(["GIT_CONFIG_KEY_%d" % (n + i), "GIT_CONFIG_VALUE_%d" % (n + i)])
-    os.environ["GIT_CONFIG_COUNT"] = str(n + 3)
+    os.environ["GIT_CONFIG_COUNT"] = str(n + len(pairs))
     NO_HOOKS_KEYS.append("GIT_CONFIG_COUNT")
 
 
@@ -243,7 +249,7 @@ def git_repo(path: Path) -> Path:
 def commit_file(repo: Path, rel: str, text: str, msg: str = "c") -> str:
     p = Path(repo) / rel
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(text, encoding="utf-8")
+    p.write_bytes(text.encode("utf-8"))      # LF as written, on Windows too (write_text would make every \n a \r\n)
     sh("git", "-C", repo, "add", "--", rel)
     sh("git", "-C", repo, "commit", "-q", "-m", msg)
     return sh("git", "-C", repo, "rev-parse", "HEAD").stdout.strip()
@@ -252,3 +258,89 @@ def commit_file(repo: Path, rel: str, text: str, msg: str = "c") -> str:
 def write_json(path: Path, obj: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(obj, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def rmtree(path: Any) -> None:
+    """shutil.rmtree that also removes read-only files: git writes its objects read-only, and Windows refuses to
+    delete a read-only file (WinError 5) where POSIX only asks for a writable folder."""
+    import shutil
+    import stat
+
+    def writable_again(fn: Any, p: str, _exc: Any) -> None:
+        os.chmod(p, stat.S_IWRITE)
+        fn(p)
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(path, onexc=writable_again)
+    else:
+        shutil.rmtree(path, onerror=writable_again)
+
+
+def dir_link(target: Path, link: Path) -> None:
+    """A link to the folder *target* at *link*: a symlink; on Windows without the symlink privilege (WinError 1314) a
+    directory junction, the link any user can make there (the app refuses both on the way to a path)."""
+    try:
+        os.symlink(str(target), str(link), target_is_directory=True)
+    except OSError:
+        if os.name != "nt":
+            raise
+        import _winapi
+        _winapi.CreateJunction(str(target), str(link))
+
+
+def symlinks_ok(tmp: Path) -> bool:
+    """Whether this process can make a symlink (on Windows it needs the privilege or Developer Mode)."""
+    try:
+        os.symlink(str(tmp), str(tmp / "symlink-probe"), target_is_directory=True)
+    except OSError:
+        return False
+    os.unlink(str(tmp / "symlink-probe"))
+    return True
+
+
+def fake_program(path: Path, sh_script: str, py_source: str) -> Path:
+    """A fake program for the app or brain-kit to start; returns the path to start it by. Elsewhere *path*, the
+    /bin/sh script *sh_script*. On Windows (no /bin/sh) ``<path>.exe`` running the Python *py_source* (its
+    arguments are ``sys.argv[1:]``): pip's console-script launcher (distlib's t64.exe, a shebang line naming this
+    Python, a zip holding __main__.py). An .exe because a program on PATH is found there only as one, and a .cmd
+    would pass its arguments through cmd.exe, which eats ``^`` and ``&`` and expands ``%NAME%``."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if os.name != "nt":
+        path.write_text(sh_script, encoding="utf-8")
+        path.chmod(0o755)
+        return path
+    import io
+    import platform
+    import zipfile
+    from pip._vendor import distlib
+    launcher = Path(distlib.__file__).parent / ("t64-arm.exe" if platform.machine().upper() == "ARM64" else "t64.exe")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("__main__.py", py_source)
+    exe = path.with_name(path.name + ".exe")
+    exe.write_bytes(launcher.read_bytes() + b'#!"' + sys.executable.encode("utf-8") + b'"\r\n' + buf.getvalue())
+    return exe
+
+
+def git_shim(path: Path, log: Path | None, real: str, fail_sh: str = "", fail_py: str = "") -> Path:
+    """A git (fake_program) that appends its arguments to *log* (one line per call, space-separated, as
+    ``echo "$*"``) and then runs *real*. It exits 128 instead when the /bin/sh line *fail_sh* (``if ...; then ...;
+    exit 128; fi``) does so, on Windows when the Python statement *fail_py* does (``args`` are its arguments, so
+    ``$1`` is ``args[0]``; it may use os)."""
+    sh_lines = ["#!/bin/sh"]
+    py_lines = ["import os, subprocess, sys", "args = sys.argv[1:]"]
+    if log is not None:
+        sh_lines.append("echo \"$*\" >> '%s'" % log)
+        py_lines.append("with open(%r, 'a', encoding='utf-8') as f:\n    f.write(' '.join(args) + '\\n')" % str(log))
+    if fail_sh:
+        sh_lines.append(fail_sh)
+    if fail_py:
+        py_lines.append(fail_py)
+    sh_lines.append("exec '%s' \"$@\"" % real)
+    py_lines.append("sys.exit(subprocess.call([%r, *args]))" % real)
+    return fake_program(path, "\n".join(sh_lines) + "\n", "\n".join(py_lines) + "\n")
+
+
+# a lean.json check that passes: python3 is not a program on a Windows machine with python.org's Python (or it is the
+# Microsoft Store's alias), and Lean runs a check through the shell (cmd.exe there)
+PASS_CHECK = ('"%s" -c pass' % sys.executable) if os.name == "nt" else "python3 -c pass"

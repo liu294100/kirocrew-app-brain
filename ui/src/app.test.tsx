@@ -59,7 +59,7 @@ describe('the app: one bar over the views', () => {
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Brain')
     expect(bar().getByRole('tab', { name: '交付总览' })).toHaveAttribute('aria-selected', 'true')
     // a personal install (the fixture's): 运行机 is the team runner as GitLab shows it
-    expect(bar().getAllByRole('tab').map((t) => t.textContent)).toEqual(['交付总览', '需求现状', '运行过程', '开需求', 'Brain', `待办${TODO_N}`, '运行机'])
+    expect(bar().getAllByRole('tab').map((t) => t.textContent)).toEqual(['交付总览', '需求现状', '运行过程', '开需求', '用量/快捷', 'Brain', `待办${TODO_N}`, '运行机'])
     expect(bar().getByRole('tab', { name: /^需求现状/ })).toBeEnabled() // nothing in hand yet: they still open one
     expect(bar().getByRole('tab', { name: /^运行过程/ })).toBeEnabled()
     expect(fx.status().counts.todo).toBe(TODO_N)

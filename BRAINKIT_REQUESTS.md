@@ -40,6 +40,77 @@ brain-kit currently treats POSIX mode bits as permission evidence. On Windows th
 preserve its current signature (`env_name`, `file_env`, `default_file`) while checking the selected token file's ACL:
 allow the current user, SYSTEM, Administrators and owner rights; refuse any other allow ACE. The Brain app keeps this
 logic in its own token reader until brain-kit exposes it, and does not monkey-patch `brainkit.rest.read_token`.
+Until then the `brain` subprocesses the app starts (claim, start, handoff, sync, split, install, reflect) get the
+token the app read with that check as `GITLAB_TOKEN` (`tokens.brain_env`), so they never reach brain-kit's file check;
+brain run by hand in a terminal still refuses every token file on Windows.
+
+### A Lean install without bash
+
+`lean.install` runs `["bash", "<lean>/install.sh", repo]`, and install.sh needs `python3`. A Windows machine usually
+has neither (or its `bash` is WSL's, which cannot use Windows paths). Wanted: an install that runs with the Python
+running brain-kit (`sys.executable`), e.g. Lean's install.sh logic as a Python script next to it, which install.sh
+could then call too. Until then the app runs brain-kit's CLI on Windows through `backend/core/brain_win.py`, which
+sets `brainkit.lean.install` to `backend/core/leaninstall.py`: install.sh's own kit_step program, read from the
+checkout's install.sh and run with that Python, and the shell steps redone in Python (no options; `--with-pstack`,
+`--regulated`, `--multi-team` and `--team` are refused there). It goes once brain-kit has its own.
+
+### A configurable Python command in the hooks brain-kit writes
+
+`cli.add_lean_hooks` and `crew/brain-dev-crew.json` write `python3 .kiro/brain/lean-hook.py <event>`; the runner's
+`brain-run.json` and Lean's own `.kiro/hooks/aidlc-lean-*.json` (Kiro CLI's) write `python3` too. python.org's Windows
+installer makes no `python3.exe`, and on many machines `python3` is the Microsoft Store's alias. KiroCrew 0.14 runs a
+spec hook on Windows as `%ComSpec% /c "<command>"` and lets the tool call through when the hook cannot start (only
+exit 2 blocks), so Lean's gates would silently not hold. Wanted: the Python of these commands configurable (a
+`--python` for `brain crew-agent` / `add_lean_hooks`, defaulting to `python3`), and quoted for the platform's shell.
+Until then the app's crew check fails a Lean hook on Windows whose program is not an absolute path to a Python that
+exists (and not a WindowsApps alias), and 「补上 Lean 的拦截」 rewrites it to start with the app's Python
+(`crewcheck.windows_lean_commands`).
+
+### Repository paths joined with `/`, not `os.path.join`
+
+Paths inside a repository that go to git or GitLab (`git show <sha>:<path>`, GitLab's files API) must use `/`.
+`runrec.path` is `os.path.join(runs_dir, key, "run.json")`, which is `runs\PAY-1\run.json` on Windows, so the bridge
+the app hosts there reads no run.json at the MR's head and rejects every hand-over ("run.json missing at …"). Wanted:
+`posixpath.join` (or `"/".join`) for every repository path, `os.path.join` only for paths on this machine's disk.
+Until then, on Windows only, the app sets `runrec.path` to a `posixpath.join` of the same parts
+(`backend/core/bkwin.py`), in its own process (`bk.load`), in every `brain` it starts (`brain_win.py`) and in its
+signer (`brain_signer._windows_brainkit`). Every caller reads it as `runrec.path`, and the file on disk opens with `/`
+too. Other `os.path.join` repository paths, if any, are not covered: the team-runner tests on Windows are the check.
+
+### Text-mode stdin in `common.run` (Windows)
+
+`common.run(cmd, input_text=...)` passes `input_text` with `text=True`. On Windows Python's text-mode stdin turns each
+`\n` into `\r\n`, so `claims._commit`'s `git mktree` input names the claim's file `claim.json\r`, and every claim
+then reads back as missing (`PAY-1 has no claim`, `claim/PAY-1 is not alice's`): claim, start and hand-over all fail.
+Its output is also decoded in the locale's encoding (GBK, cp1252) where git writes UTF-8. Wanted: `input=` as UTF-8
+bytes and `encoding="utf-8", errors="replace"` for the output (or `text=True, encoding="utf-8"` with the input's line
+ends kept). Until then, on Windows only, `backend/core/bkwin.py` puts that `run` in place of `brainkit.common.run`
+before the rest of brain-kit is imported (same three places as `runrec.path` above).
+
+### Line ends in the hashes of approved pages (Windows, `core.autocrlf`)
+
+Git for Windows' installer sets `core.autocrlf=true` system-wide. Lean hashes the checked-out file (CRLF there) when a
+page is requested and approved; git stores the LF blob. `ci.lean_hashes` already accepts the blob, its LF and its CRLF
+form, but other places compare one exact hash of a blob: `split.approved_units` (so `brain split` calls an approved
+DESIGN stale), `mrdesc` (evidence, lines 259 and 1380) and `bridge.decisions` (park.json, line 591). Wanted: every
+comparison of a Lean hash with a blob through `lean_hashes`. The app accepts both forms where it reads Lean's hashes
+itself (`outputs.GitReader.forms`); the rest is listed as a known limitation of native Windows in INSTALL.md.
+
+### Hook commands that name their script with the platform's separator (Windows)
+
+`cli._is_lean` looks for `.kiro/brain/lean-hook.py` in a hook command, and `runnerd.runner_spec` writes the command
+with `shlex.quote` and an `os.path.join` path, so on Windows brain-runnerd's own check finds no Lean hook in the
+spec it wrote (`kit\.kiro\brain\lean-hook.py`), and brain-kit's later `shlex.split` of a `C:\x\python.exe` word
+drops its backslashes. Wanted: the script matched with either separator, and the command quoted for the platform's
+shell (cmd.exe on Windows). Until then the app runs brain-runnerd on Windows through a wrapper that writes the hook
+commands with `/` and cmd.exe quoting (`setup._RUNNERD_WINDOWS`).
+
+### Lean's ledger lock on Windows (AI-DLC Lean)
+
+`aidlc_lean.py` appends to the ledger (`aidlc-docs/audit/*.jsonl`) under `fcntl.flock`, and skips the lock when
+`fcntl` cannot be imported, which is always the case on Windows. Two sessions or subagents of one clone can then
+interleave their writes. Wanted: `msvcrt.locking` (or a lock file) when `fcntl` is missing. The app does not work
+around this; it is listed as a known limitation of native Windows in INSTALL.md.
 
 ### Branch-selection and integration-target policy
 

@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 from typing import Any, Awaitable, Callable
 
+from . import filelock
 from .constants import APP_NAME
 
 UNREADABLE = "页面发来的内容读不懂：刷新页面再试"
@@ -84,5 +85,7 @@ class Kit:
                 return await fn(request)
             except AppError as exc:
                 return self.err(exc.status, exc.code, str(exc))
+            except filelock.LockTimeout as exc:     # another app process held a lock past its wait: say so, no 500
+                return self.err(409, "busy", str(exc))
 
         return handler

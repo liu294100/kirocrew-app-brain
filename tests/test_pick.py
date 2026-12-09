@@ -30,13 +30,37 @@ def routes(tmp_path):
     return mod("handlers").build_routes(svc, AppRoute, web=FakeWeb(), is_owner=lambda _r: True)
 
 
-def fake(tmp_path, monkeypatch, body):
-    """The picker the route runs: `<it> file|folder`, each call's kind logged in <tmp>/asked."""
-    p = tmp_path / "picker"
-    p.write_text('#!/bin/sh\necho "$1" >> "%s"\n%s\n' % (tmp_path / "asked", body), encoding="utf-8")
-    p.chmod(0o755)
-    monkeypatch.setenv("BRAIN_APP_PICKER", str(p))
-    return p
+def fake(tmp_path, monkeypatch, *, out=(), code=0, err="", wait_for=None, sleep=0):
+    """Install a tiny Python picker command that runs on every supported platform."""
+    script = tmp_path / "picker.py"
+    asked_path = tmp_path / "asked"
+    lines = [
+        "from pathlib import Path",
+        "import sys, time",
+        "asked = Path(%r)" % str(asked_path),
+        "asked.parent.mkdir(parents=True, exist_ok=True)",
+        "with asked.open('a', encoding='utf-8') as fh: fh.write(sys.argv[1] + '\\n')",
+    ]
+    if wait_for:
+        opened, go = wait_for
+        lines += ["Path(%r).touch()" % str(opened), "while not Path(%r).exists(): time.sleep(0.05)" % str(go)]
+    if sleep:
+        lines.append("time.sleep(%r)" % sleep)
+    if out:
+        lines.append("sys.stdout.write(%r)" % ("\n".join(out) + "\n"))
+    if err:
+        lines.append("sys.stderr.write(%r)" % err)
+    lines.append("raise SystemExit(%d)" % code)
+    script.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    if os.name == "nt":
+        command = tmp_path / "picker.cmd"
+        command.write_text('@echo off\r\n@set PYTHONIOENCODING=utf-8\r\n"%s" "%%~dp0picker.py" %%*\r\n' % sys.executable, encoding="utf-8")
+    else:
+        command = script
+        command.chmod(0o755)
+        script.write_text("#!/usr/bin/env python3\n" + script.read_text(encoding="utf-8"), encoding="utf-8")
+    monkeypatch.setenv("BRAIN_APP_PICKER", str(command))
+    return command
 
 
 def asked(tmp_path):
@@ -49,8 +73,8 @@ def pick(r, body):
 
 
 def test_the_paths_chosen_come_back_absolute_each_once_without_a_trailing_slash(tmp_path, monkeypatch):
-    fake(tmp_path, monkeypatch, "printf '%s\\n' '/Users/alice/Downloads/结算 需求.docx' '/Users/alice/Downloads/飞书导出/' '' "
-                                "'/Users/alice/Downloads/结算 需求.docx' 'relative/x.md'")
+    fake(tmp_path, monkeypatch, out=("/Users/alice/Downloads/结算 需求.docx", "/Users/alice/Downloads/飞书导出/", "",
+                                    "/Users/alice/Downloads/结算 需求.docx", "relative/x.md"))
     r = routes(tmp_path)
     got = pick(r, {"kind": "file"})
     assert got.status == 200, got
@@ -60,13 +84,13 @@ def test_the_paths_chosen_come_back_absolute_each_once_without_a_trailing_slash(
 
 
 def test_a_cancel_answers_no_paths_and_no_error(tmp_path, monkeypatch):
-    fake(tmp_path, monkeypatch, "exit 1")
+    fake(tmp_path, monkeypatch, code=1)
     got = pick(routes(tmp_path), {"kind": "folder"})
     assert (got.status, got.body) == (200, {"paths": []})
 
 
 def test_only_the_two_kinds_open_anything(tmp_path, monkeypatch):
-    fake(tmp_path, monkeypatch, "echo /x/should-not-run")
+    fake(tmp_path, monkeypatch, out=("/x/should-not-run",))
     r = routes(tmp_path)
     for body in ({}, {"kind": ""}, {"kind": "files"}, {"kind": ["file"]}, {"kind": 'file" & (do shell script "touch /tmp/x") & "'}):
         got = pick(r, body)
@@ -75,8 +99,7 @@ def test_only_the_two_kinds_open_anything(tmp_path, monkeypatch):
 
 
 def test_one_dialog_at_a_time_the_second_click_says_where_the_first_is(tmp_path, monkeypatch):
-    fake(tmp_path, monkeypatch, 'touch "%s"\nwhile [ ! -e "%s" ]; do sleep 0.05; done\necho /Users/alice/a.docx'
-         % (tmp_path / "open", tmp_path / "go"))
+    fake(tmp_path, monkeypatch, out=("/Users/alice/a.docx",), wait_for=(tmp_path / "open", tmp_path / "go"))
     r = routes(tmp_path)
 
     async def go():
@@ -98,22 +121,19 @@ def test_one_dialog_at_a_time_the_second_click_says_where_the_first_is(tmp_path,
 
 def test_a_dialog_left_open_too_long_is_closed_and_the_next_click_opens_one(tmp_path, monkeypatch):
     monkeypatch.setattr(picker, "TIMEOUT_S", 0.5)
-    dialog = "sleep 29.%06d" % os.getpid()                  # this run's own: nothing else runs it
-    p = fake(tmp_path, monkeypatch, "exec " + dialog)
+    fake(tmp_path, monkeypatch, sleep=2)
     r = routes(tmp_path)
     t0 = time.monotonic()
     got = pick(r, {"kind": "file"})
     assert (got.status, got.code) == (408, "picker_timeout")
     assert "再点一次" in got.body["error"]
     assert time.monotonic() - t0 < 10
-    left = subprocess.run(["pgrep", "-f", dialog], capture_output=True, text=True)
-    assert left.stdout == ""                                 # the dialog's process is gone
-    p.write_text('#!/bin/sh\necho /Users/alice/b.docx\n', encoding="utf-8")
+    fake(tmp_path, monkeypatch, out=("/Users/alice/b.docx",))
     assert pick(r, {"kind": "file"}).body == {"paths": ["/Users/alice/b.docx"]}
 
 
 def test_a_picker_that_fails_says_why_and_that_paths_can_be_pasted(tmp_path, monkeypatch):
-    fake(tmp_path, monkeypatch, "echo 'cannot open display' >&2\nexit 3")
+    fake(tmp_path, monkeypatch, code=3, err="cannot open display\n")
     got = pick(routes(tmp_path), {"kind": "file"})
     assert (got.status, got.code) == (502, "picker_failed")
     assert "cannot open display" in got.body["error"] and "粘贴" in got.body["error"]

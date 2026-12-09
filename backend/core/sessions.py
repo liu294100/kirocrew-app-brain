@@ -44,6 +44,7 @@ PREFIX = "s-"
 ROOT_FOLDER = "Brain 需求"  # the default root folder (constants.LOCAL_FOLDER)
 IDLE_POLLS = 2          # idle this many polls in a row (after the reply is in) = the turn is over
 MISSING_POLLS = 3       # gone from this many listings in a row = closed or deleted by someone
+FOLDER_LOCK_WAIT_S = 30.0  # another app process may hold the folder allocation lock this long
 RESENDS = 2             # a turn KiroCrew refused to start is sent again at most this often
 NO_START_S = 90.0       # sent, idle and no row of it in the whole transcript for this long: send again
 STALL_S = 180.0         # busy with no new transcript row for this long: shown as 卡住
@@ -259,6 +260,23 @@ def call_name(c: dict[str, Any]) -> str:
     return c["tool"] if c["tool"] in KNOWLEDGE else CALL_KIND.get(c["kind"] or "", "其他")
 
 
+def under_cwd(text: str, cwd: str) -> str:
+    """A call's path or command with the session's project folder *cwd* left out of the paths in it. On Windows an
+    agent writes such a path with '\\' or '/' and any letter case (C:\\Users\\me\\pay\\AGENTS.md), so either
+    separator and case match there, and what follows the folder up to a space or quote is said with '/', as the
+    repo's paths are on every system."""
+    if not cwd:
+        return text
+    if os.name != "nt":
+        return text.replace(cwd.rstrip("/") + "/", "")
+    base = cwd.rstrip("\\/")
+    if not base:
+        return text
+    folder = "".join(r"[\\/]+" if i % 2 else re.escape(p) for i, p in enumerate(re.split(r"([\\/]+)", base)))
+    rx = re.compile(folder + r"[\\/]+([^\s\"'`]*)", re.IGNORECASE)
+    return rx.sub(lambda m: m.group(1).replace("\\", "/"), text)
+
+
 def tail(msgs: list[dict[str, Any]], scrub: Callable[[str], str], cwd: str = "") -> dict[str, Any] | None:
     """What a session did last, for the board's ticker: its newest tool call (its path said relative to the session's
     project *cwd*, scrubbed and cut by tool_call) and the last line of the agent's newest text, uncut (the board cuts it
@@ -268,7 +286,7 @@ def tail(msgs: list[dict[str, Any]], scrub: Callable[[str], str], cwd: str = "")
     said = next((m for m in reversed(msgs) if m.get("role") == "assistant" and str(m.get("content") or "").strip()), None)
     if call is None and said is None:
         return None
-    c = tool_call(call, lambda x: scrub(x.replace(cwd.rstrip("/") + "/", "") if cwd else x)) if call is not None else None
+    c = tool_call(call, lambda x: scrub(under_cwd(x, cwd))) if call is not None else None
     line = next((x.strip() for x in reversed(str(said.get("content")).splitlines()) if x.strip()), "") if said else ""
     return {"call": {"at": c["at"] or None, "tool": call_name(c), "detail": c["detail"]} if c else None,
             "said": line or None, "said_at": (_epoch(said.get("ts")) or None) if said else None}
@@ -743,7 +761,10 @@ class SessionManager:
                 yield
                 return
             with fh:
+                deadline = time.monotonic() + FOLDER_LOCK_WAIT_S
                 while not filelock.try_lock(fh):
+                    if time.monotonic() >= deadline:
+                        raise filelock.LockTimeout("另一个 Brain 进程正在整理 KiroCrew 文件夹：等它结束后再试一次")
                     await asyncio.sleep(0.05)
                 try:
                     yield

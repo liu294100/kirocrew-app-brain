@@ -3,11 +3,13 @@ the engine is kas, the repo has Lean and the hook adapter committed; the two fix
 fix only adds Lean's missing hooks (a temp HOME and a fake kirocrew CLI here: the live KiroCrew is never touched)."""
 
 import json
+import os
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-from appkit import BRAINKIT, CREW_SRC, commit_file, mod
+from appkit import BRAINKIT, CREW_SRC, commit_file, fake_program, mod
 from brainfix import install_brain_dev, make_project, make_service, needs_brainkit, run, sh
 
 pytestmark = needs_brainkit
@@ -27,6 +29,8 @@ def levels(rows):
 
 
 def lean_cmd(trigger):
+    if os.name == "nt":     # as the fix writes it there: python3 does not start (crewcheck.windows_lean_commands)
+        return "%s .kiro/brain/lean-hook.py %s" % (mod("process").cmd_join([mod("constants").PYTHON_BIN]), LEAN[trigger])
     return "python3 .kiro/brain/lean-hook.py %s" % LEAN[trigger]
 
 
@@ -68,6 +72,12 @@ def backups(home):
     return sorted((home / ".kiro" / "agents").glob("brain-dev-crew.json.bak-*"))
 
 
+def windows_form(spec):
+    """brain-kit's crew spec as the agent fix writes it: on Windows Lean's hooks are started by the app's Python
+    (crewcheck.windows_lean_commands); elsewhere as it is."""
+    return mod("crewcheck").windows_lean_commands(SimpleNamespace(CREW_HOOK=".kiro/brain/lean-hook.py"), spec)
+
+
 def agent_row(rows):
     found = [r for r in rows if "brain-dev" in r["text"]]
     assert len(found) == 1, rows
@@ -95,7 +105,7 @@ def test_checks_and_fixes(tmp_path, home):
     assert any(l == "WARN" and "kiro" in t for l, t in levels(first["rows"]))
     assert fa["ok"] and "装好了" in fa["text"]
     spec = json.loads((home / ".kiro" / "agents" / "brain-dev-crew.json").read_text())
-    assert spec == dict(json.loads(CREW_SRC.read_text()), name="brain-dev-crew")
+    assert spec == dict(windows_form(json.loads(CREW_SRC.read_text())), name="brain-dev-crew")
     assert fe["ok"] and (tmp_path / "engine").read_text().strip() == "kas"
     assert all(r["level"] == "OK" for r in fe["rows"])
     agent = next(r for r in first["rows"] if r["fix"] == "agent")
@@ -229,7 +239,7 @@ def test_a_spec_that_cannot_be_read_is_never_overwritten(tmp_path, home, raw, wh
     got = cc.checks([])
     row = agent_row(got["rows"])
     assert (row["level"], row["text"], row["fix"]) == ("FAIL", "brain-dev-crew 的设置" + why, None)
-    assert "自己修好它" in row["todo"] and str(p).replace(str(home), "~") in row["raw"]   # where it is: 细节
+    assert "自己修好它" in row["todo"] and "~/" + p.relative_to(home).as_posix() in row["raw"]   # where it is: 细节
     assert got["fix"]["agent"] is False and not cc.agent_ok(got["rows"])
     with pytest.raises(RuntimeError, match="^没改：brain-dev-crew 的设置%s。自己修好它" % why):
         cc.fix_agent()
@@ -338,9 +348,8 @@ def test_the_engine_fix_says_why_it_did_not_change_in_words(tmp_path, monkeypatc
         cc.fix_engine()
     said = str(e.value)
     assert said.startswith("没换成：找不到 KiroCrew 的命令行工具。") and said.endswith("：kirocrew config set agent.acp_backend kas")
-    bad = tmp_path / "kirocrew"
-    bad.write_text("#!/bin/sh\necho 'config: permission denied' >&2\nexit 2\n", encoding="utf-8")
-    bad.chmod(0o755)
+    bad = fake_program(tmp_path / "kirocrew", "#!/bin/sh\necho 'config: permission denied' >&2\nexit 2\n",
+                       "import sys\nsys.stderr.write('config: permission denied\\n')\nsys.exit(2)\n")
     monkeypatch.setattr(cc, "kirocrew_bin", lambda: str(bad))
     with pytest.raises(RuntimeError) as e:
         cc.fix_engine()
@@ -356,9 +365,15 @@ def test_the_engine_is_asked_once_until_kirocrews_config_changes(tmp_path, home,
     when KiroCrew's config.json or config.local.json changes, after the engine fix, or after ENGINE_TTL_S."""
     monkeypatch.delenv("KIROCREW_HOME", raising=False)
     calls, engine = tmp_path / "kc-calls", tmp_path / "engine"
-    kc = tmp_path / "bin" / "kirocrew"
-    kc.write_text("#!/bin/sh\necho \"$2\" >> '%s'\nif [ \"$2\" = get ]; then cat '%s'; exit 0; fi\n"
-                  "echo \"$4\" > '%s'; echo set\n" % (calls, engine, engine), encoding="utf-8")
+    kc = fake_program(tmp_path / "bin" / "kirocrew",
+                      "#!/bin/sh\necho \"$2\" >> '%s'\nif [ \"$2\" = get ]; then cat '%s'; exit 0; fi\n"
+                      "echo \"$4\" > '%s'; echo set\n" % (calls, engine, engine),
+                      "import sys\nopen(%r, 'a', encoding='utf-8').write(sys.argv[2] + '\\n')\n"
+                      "if sys.argv[2] == 'get':\n"
+                      "    print(open(%r, encoding='utf-8').read(), end='')\n    sys.exit(0)\n"
+                      "open(%r, 'w', encoding='utf-8').write(sys.argv[4] + '\\n')\nprint('set')\n"
+                      % (str(calls), str(engine), str(engine)))
+    monkeypatch.setenv("BRAIN_APP_KIROCREW", str(kc))     # on Windows kirocrew.exe, not the home fixture's .cmd
     cc = loaded(tmp_path)
     gets = lambda: calls.read_text().split().count("get")  # noqa: E731
     n = gets()
@@ -392,7 +407,7 @@ def write_crew_agent(home):
     """~/.kiro/agents/brain-dev-crew.json: brain-kit's crew spec under the crew agent's name."""
     spec = json.loads(CREW_SRC.read_text(encoding="utf-8"))
     p = home / ".kiro" / "agents" / (CREW + ".json")
-    p.write_text(json.dumps(dict(spec, name=CREW), ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    p.write_text(json.dumps(dict(windows_form(spec), name=CREW), ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return p
 
 

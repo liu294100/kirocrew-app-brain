@@ -12,6 +12,7 @@ hand-overs as before."""
 
 import asyncio
 import json
+import shutil
 import subprocess
 import time
 from urllib.parse import unquote, urlsplit
@@ -346,7 +347,7 @@ def relaying(world, tmp_path):
     return svc, rg
 
 
-@pytest.mark.skipif(subprocess.run(["which", "ssh-keygen"], capture_output=True).returncode, reason="ssh-keygen not found")
+@pytest.mark.skipif(shutil.which("ssh-keygen") is None, reason="ssh-keygen not found")
 def test_a_failed_write_never_stops_the_round_and_the_next_one_relays_the_runner(world, tmp_path):
     svc, rg = relaying(world, tmp_path)
     rg.fail_writes = 1                                  # the first round's write: GitLab answers 500
@@ -392,7 +393,7 @@ def test_a_failed_write_never_stops_the_round_and_the_next_one_relays_the_runner
     assert len(root) == 1 and git(world["gl"].bare, "ls-tree", "--name-only", root[0]).stdout.split() == ["README.md"]
 
 
-@pytest.mark.skipif(subprocess.run(["which", "ssh-keygen"], capture_output=True).returncode, reason="ssh-keygen not found")
+@pytest.mark.skipif(shutil.which("ssh-keygen") is None, reason="ssh-keygen not found")
 def test_rows_not_read_whole_in_time_carry_the_last_read_with_when_and_why(world, tmp_path):
     svc, rg = relaying(world, tmp_path)
 
@@ -425,7 +426,7 @@ def test_rows_not_read_whole_in_time_carry_the_last_read_with_when_and_why(world
     assert snapshot.parse(json.loads(json.dumps(carried))) == carried
 
 
-@pytest.mark.skipif(subprocess.run(["which", "ssh-keygen"], capture_output=True).returncode, reason="ssh-keygen not found")
+@pytest.mark.skipif(shutil.which("ssh-keygen") is None, reason="ssh-keygen not found")
 def test_each_projects_snapshot_counts_each_sources_sessions_and_says_its_own_that_no_row_shows_at_work(world, tmp_path):
     """The server's brain-patrol sessions in every project's snapshot come with each work source's (MR 巡检's and 测试环
     境报错's, as the team server's cards count them), and the project's own sessions no row shows at work with what holds

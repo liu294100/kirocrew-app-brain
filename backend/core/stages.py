@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import bisect
 import enum
+import os
 import re
 from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Dict, List, Literal, Mapping, NewType, Optional, Sequence, Tuple
@@ -132,6 +133,14 @@ def label(sid: object) -> str:
 PROOF_CHECK_RE = re.compile(r"(?:^|[\s'\"])(?:\./)?\.kiro/brain/proof\.py\s+(run|shots)(?=\s|$)")
 
 
+def _windows_program(cmd: str) -> str:
+    """A Windows command line with its program said by name: a check there names its program by its path, often
+    quoted (``"C:\\Program Files\\Python312\\python.exe" -m pytest``), so the path, the quotes and .exe go."""
+    m = re.match(r'^"([^"]*)"(.*)$', cmd, re.S) or re.match(r"^(\S*)(.*)$", cmd, re.S)
+    name = re.sub(r"\.(?:exe|cmd|bat|com)$", "", re.split(r"[\\/]", m.group(1))[-1], flags=re.I)
+    return (name + m.group(2)) if name else m.group(2)
+
+
 def check_name(cmd: Any) -> str:
     """A check's short name: its program (pytest, ruff, npm test; python -m pytest is pytest). An evidence check is
     named by the command it wraps, the screenshots 截图 (brain-kit's word)."""
@@ -139,7 +148,9 @@ def check_name(cmd: Any) -> str:
     if m:
         wrapped = str(cmd)[m.end():].split(" -- ", 1)
         return "截图" if m.group(1) == "shots" else check_name(wrapped[1]) if len(wrapped) == 2 else "检查"
-    words = [w for w in re.split(r"\s+", str(cmd or "").strip()) if w and not re.match(r"^[A-Z_]+=", w)]
+    s = str(cmd or "").strip()
+    words = [w for w in re.split(r"\s+", _windows_program(s) if os.name == "nt" else s)
+             if w and not re.match(r"^[A-Z_]+=", w)]
     if not words:
         return "检查"
     if len(words) >= 3 and words[0].startswith("python") and words[1] == "-m":
@@ -683,7 +694,10 @@ CUT: Mapping[str, Callable[[StageDef, Optional[str], Records], List[Round]]] = {
 
 
 def _holds(c: Mapping[str, Any], r: Round) -> bool:
-    return not set(r.outputs).isdisjoint((c.get("docs") or {}).items())
+    """The commit *c* holds a version Lean recorded for the round. A commit's docs give each document's sha256s,
+    space-separated: more than one on Windows, where Lean's hash may be of the CRLF form (outputs.GitReader.forms)."""
+    docs = c.get("docs") or {}
+    return any(h in str(docs.get(p) or "").split() for p, h in r.outputs)
 
 
 def rounds_of(stage: StageDef, unit: Optional[str], rec: Records) -> List[Round]:

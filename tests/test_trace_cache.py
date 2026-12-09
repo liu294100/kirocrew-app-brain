@@ -49,6 +49,8 @@ def test_a_trace_that_failed_once_is_made_again_on_a_later_poll(tmp_path, home, 
     start_in_worktree(repo, home / "workplace" / "brain-app" / "pay" / "refund", "refund", "退款导出")
     svc = make_service(tmp_path, [repo])
     svc.reload_sync()
+    wall = int(svc.now() // 60) * 60 + 5        # the trace's stamp has the minute: one that turns is no failure kept
+    svc.now = lambda: wall
     t0 = time.monotonic()
     clock = [t0]
     shim = SimpleNamespace(**{k: getattr(time, k) for k in dir(time) if not k.startswith("_")})
@@ -108,6 +110,7 @@ def test_a_trace_made_while_a_quiet_git_call_failed_is_made_again_within_a_minut
     assert later == fresh
 
 
+@needs_brainkit
 def test_a_git_config_that_failed_once_is_read_again(tmp_path, home, monkeypatch):
     """`git config brain.intake` timed out once (rc 124): that is not "not set", so the trace still reads the
     configured intake's vouchers (hand-overs, bridge answers) on the next poll."""

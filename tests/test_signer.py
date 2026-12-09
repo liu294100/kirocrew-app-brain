@@ -16,6 +16,7 @@ id is a reservation (brain-kit's `signing`) while it is checked.
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import time
 
@@ -28,7 +29,7 @@ from teamfix import (BRANCH, P, PARK, answer_voucher, commit_push, hand_off, mak
                      spool_request)
 from teamfix import world  # noqa: F401  (the fixture)
 
-pytestmark = [needs_brainkit, pytest.mark.skipif(subprocess.run(["which", "ssh-keygen"], capture_output=True).returncode,
+pytestmark = [needs_brainkit, pytest.mark.skipif(shutil.which("ssh-keygen") is None,
                                                  reason="ssh-keygen not found")]
 ACCEPTANCE = {"schema": 1, "status": "waiting", "kind": "acceptance", "ask": "product", "question": "可以验收了吗？",
               "options": [], "lean_request": "RELEASE 1234abcd",
@@ -904,8 +905,11 @@ def test_odd_files_in_the_request_folder_do_not_stall_the_signer(world):
     world["signer"].once()
     req = world["sspool"] / "requests"
     req.mkdir(parents=True, exist_ok=True)
-    os.mkfifo(req / "answer-RUN-PAY-1-1-0123456789ab.json")
-    os.symlink("/dev/zero", req / "answer-RUN-PAY-1-1-0123456789ac.json")
+    if os.name != "nt":     # Windows has no FIFOs, no /dev/zero, and a symlink needs a privilege tests do not have
+        os.mkfifo(req / "answer-RUN-PAY-1-1-0123456789ab.json")
+        os.symlink("/dev/zero", req / "answer-RUN-PAY-1-1-0123456789ac.json")
+    else:
+        (req / "answer-RUN-PAY-1-1-0123456789ab.json").mkdir()     # not a regular file either
     (req / "answer-RUN-PAY-1-1-0123456789ad.json").write_text("x" * 100000)
     t = time.monotonic()
     assert world["signer"].once() == 0 and time.monotonic() - t < 5
